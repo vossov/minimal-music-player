@@ -8,7 +8,7 @@
  * as a module resource.
  */
 
-const CARD_VERSION = "1.5.1";
+const CARD_VERSION = "1.6.0";
 
 /* ------------------------------------------------------------------ icons */
 
@@ -38,6 +38,15 @@ const ICONS = {
   speaker:
     "M12,3A3,3 0 0,0 9,6A3,3 0 0,0 12,9A3,3 0 0,0 15,6A3,3 0 0,0 12,3M12,11A5,5 0 0,0 7,16A5,5 0 0,0 12,21A5,5 0 0,0 17,16A5,5 0 0,0 12,11M12,13A3,3 0 0,1 15,16A3,3 0 0,1 12,19A3,3 0 0,1 9,16A3,3 0 0,1 12,13Z",
   menu: "M3,6H21V8H3V6M3,11H21V13H3V11M3,16H21V18H3V16Z",
+  browse:
+    "M15,6H3V8H15V6M15,10H3V12H15V10M3,16H11V14H3V16M17,6V14.18C16.69,14.07 16.35,14 16,14A3,3 0 0,0 13,17A3,3 0 0,0 16,20A3,3 0 0,0 19,17V8H22V6H17Z",
+  search:
+    "M9.5,3A6.5,6.5 0 0,1 16,9.5C16,11.11 15.41,12.59 14.44,13.73L14.71,14H15.5L20.5,19L19,20.5L14,15.5V14.71L13.73,14.44C12.59,15.41 11.11,16 9.5,16A6.5,6.5 0 0,1 3,9.5A6.5,6.5 0 0,1 9.5,3M9.5,5C7,5 5,7 5,9.5C5,12 7,14 9.5,14C12,14 14,12 14,9.5C14,7 12,5 9.5,5Z",
+  close:
+    "M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z",
+  radio:
+    "M20,6A2,2 0 0,1 22,8V20A2,2 0 0,1 20,22H4A2,2 0 0,1 2,20V8C2,7.15 2.53,6.42 3.28,6.13L15.71,1L16.47,2.83L8.83,6H20M20,8H4V12H16V10H18V12H20V8M7,14A3,3 0 0,0 4,17A3,3 0 0,0 7,20A3,3 0 0,0 10,17A3,3 0 0,0 7,14Z",
+  note: "M12,3V13.55C11.41,13.21 10.73,13 10,13A4,4 0 0,0 6,17A4,4 0 0,0 10,21A4,4 0 0,0 14,17V7H18V3H12Z",
 };
 
 /* ------------------------------------------------- media_player constants */
@@ -123,6 +132,68 @@ function formatTime(seconds) {
   return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
 }
 
+/* ---------------------------------------------------------------- browse
+ * Picking something to play goes through Music Assistant's own actions:
+ * music_assistant.search and get_library return their results as a service
+ * response, play_media starts it. Both need the integration's config entry,
+ * which the entity registry hands out without admin rights. */
+const BROWSE_FILTERS = {
+  all: { label: "All", types: ["playlist", "radio", "artist", "album", "track"] },
+  music: { label: "Music", types: ["playlist", "artist", "album", "track"] },
+  radio: { label: "Radio", types: ["radio"] },
+};
+const BROWSE_ORDER = ["all", "music", "radio"];
+const RESULT_KEYS = {
+  playlist: "playlists",
+  radio: "radio",
+  artist: "artists",
+  album: "albums",
+  track: "tracks",
+};
+const RECENT_KEY = "minimal-music-player-recent";
+const RECENT_MAX = 12;
+
+function loadRecent() {
+  try {
+    const list = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]");
+    return Array.isArray(list) ? list.filter((i) => i && i.uri) : [];
+  } catch (err) {
+    return [];
+  }
+}
+
+function saveRecent(item) {
+  const entry = {
+    uri: item.uri,
+    media_type: item.media_type,
+    name: item.name,
+    image: item.image || null,
+    artists: item.artists || [],
+  };
+  const list = [entry].concat(loadRecent().filter((i) => i.uri !== item.uri));
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, RECENT_MAX)));
+  } catch (err) {
+    // Private mode or a full quota: recents are a convenience, not a feature.
+  }
+}
+
+function itemSubtitle(item) {
+  const type = item.media_type || "";
+  const label = type === "radio" ? "Radio" : type.charAt(0).toUpperCase() + type.slice(1);
+  const artists = (item.artists || [])
+    .map((a) => a && a.name)
+    .filter(Boolean)
+    .join(", ");
+  return artists && type !== "artist" ? `${label} · ${artists}` : label;
+}
+
+function imageUrl(url) {
+  if (!url || typeof url !== "string") return null;
+  const abs = url.startsWith("/") ? `${location.origin}${url}` : url;
+  return abs.replace(/["\\\n\r]/g, encodeURIComponent);
+}
+
 /* Home Assistant themes publish their colours as CSS custom properties on
  * the document, and custom properties cross shadow boundaries, so the card
  * can just point at them and follow whatever theme is active. */
@@ -177,8 +248,10 @@ function renderTemplate(template, values) {
 const DEFAULTS = {
   entities: [],
   height: 132,
-  radius: 18,
-  artwork: "background", // background | none
+  theme: null, // a Home Assistant theme for this card only
+  card_style: "auto", // auto | theme | bubble
+  radius: null, // null: follow the theme (or Bubble Card's variables)
+  artwork: null, // background | none; unset: background, or none in Bubble
   artwork_fit: "cover", // cover | contain
   artwork_position: "center center",
   blur: 0,
@@ -205,9 +278,12 @@ const DEFAULTS = {
   seek: true,
   show_volume: false,
   volume_step: 0.05,
-  idle: "dim", // dim | hide | show
+  idle: "compact", // compact | dim | hide | show
+  idle_height: 52,
   stop_behavior: "stop", // stop | turn_off
   live_controls: true, // radio: play becomes stop, prev/next/stop hidden
+  browse: "auto", // auto (when idle) | always | never
+  browse_height: 260,
   favorite_entity: null,
   favorite_action: null,
   tap_action: { action: "more-info" },
@@ -246,6 +322,12 @@ class MinimalMusicPlayer extends HTMLElement {
     this._seeking = false;
     this._built = false;
     this._els = {};
+    this._browsing = false;
+    this._compact = false;
+    this._browseFilter = "all";
+    this._browseSeq = 0;
+    this._browseTimer = null;
+    this._entryIds = {}; // entity id -> Music Assistant config entry promise
   }
 
   static getStubConfig(hass) {
@@ -277,6 +359,7 @@ class MinimalMusicPlayer extends HTMLElement {
     if (showChips === true) showChips = "always";
     if (showChips === false) showChips = "never";
 
+    this._raw = config;
     this._config = { ...DEFAULTS, ...config, controls, show_chips: showChips };
 
     // A sharp cover on top of a sharp background is mush, so soften the
@@ -292,8 +375,10 @@ class MinimalMusicPlayer extends HTMLElement {
       this._config.cover_size = maxCover;
     }
 
+    this._base = this._config;
     this._entities = entities;
     this._built = false;
+    this._themeKey = null;
     this.shadowRoot.innerHTML = "";
     if (this._hass) this._build();
   }
@@ -301,8 +386,107 @@ class MinimalMusicPlayer extends HTMLElement {
   set hass(hass) {
     this._hass = hass;
     if (!this._config) return;
+    this._applyTheme();
+    // Switching to or from a Bubble theme changes the layout, not only colours.
+    if (this._built && this._resolveStyle() !== this._style) this._built = false;
     if (!this._built) this._build();
     this._update();
+  }
+
+  /* ---------------------------------------------------------------- theme */
+
+  _themeName() {
+    const c = this._base;
+    if (c.theme) return c.theme;
+    const h = this._hass || {};
+    const selected = h.selectedTheme && h.selectedTheme.theme;
+    return selected || (h.themes && h.themes.theme) || "";
+  }
+
+  /* `auto` picks the Bubble layout when the theme in effect is made for
+   * Bubble Card. That is read from the variables that actually reach the
+   * card, so it works whether the theme is set on the card, the view, the
+   * dashboard or the profile. --bubble-default-color is left out on
+   * purpose: Bubble Card sets it on every page once it is installed. */
+  _resolveStyle() {
+    const style = this._base.card_style;
+    if (style === "bubble" || style === "theme") return style;
+    if (/bubble/i.test(this._themeName())) return "bubble";
+    if (!this.isConnected) return this._style || "theme";
+    const css = getComputedStyle(this);
+    const bubbleVars = [
+      "--bubble-main-background-color",
+      "--bubble-accent-color",
+      "--bubble-border-radius",
+      "--bubble-secondary-background-color",
+      "--bubble-media-player-main-background-color",
+    ];
+    return bubbleVars.some((v) => css.getPropertyValue(v).trim())
+      ? "bubble"
+      : "theme";
+  }
+
+  /* Like the `theme` option of Home Assistant's own cards: the theme's
+   * variables are set on the card, so it looks the way that theme looks
+   * whatever the dashboard uses. Themes with light and dark modes follow
+   * the mode Home Assistant is in. */
+  _applyTheme() {
+    const name = this._base.theme;
+    const themes = this._hass && this._hass.themes;
+    const dark = !!(themes && themes.darkMode);
+    const key = name ? `${name}|${dark}` : "";
+    if (key === this._themeKey) return;
+    this._themeKey = key;
+
+    for (const prop of this._themeProps || []) this.style.removeProperty(prop);
+    this._themeProps = [];
+    const theme = name && themes && themes.themes && themes.themes[name];
+    if (!theme) return;
+
+    const vars = { ...theme };
+    delete vars.modes;
+    if (theme.modes) Object.assign(vars, theme.modes[dark ? "dark" : "light"] || {});
+    for (const [k, v] of Object.entries(vars)) {
+      if (v === null || typeof v === "object") continue;
+      const prop = `--${k}`;
+      this.style.setProperty(prop, String(v));
+      this._themeProps.push(prop);
+    }
+  }
+
+  /* The Bubble layout has defaults of its own -- one row, no artwork
+   * behind it, no progress bar, Bubble's buttons -- but anything set in
+   * the config still wins. */
+  /* Bubble's row is 56px, plus a row of speaker chips when there are any;
+   * a thumbnail gets a little more room so it is more than an icon. */
+  _bubbleHeight(c) {
+    const chips =
+      c.show_chips === "always" ||
+      (c.show_chips === "auto" && this._entities.length > 1);
+    if (chips) return 104;
+    return c.show_cover ? 72 : 56;
+  }
+
+  _effectiveConfig(style) {
+    const base = this._base;
+    if (style !== "bubble") return base;
+    const raw = this._raw || {};
+    const c = { ...base };
+    const unset = (key) => raw[key] === undefined;
+    if (unset("artwork")) c.artwork = "none";
+    if (unset("show_progress")) c.show_progress = false;
+    if (unset("controls")) c.controls = ["prev", "next", "play"];
+    if (unset("icon_color")) c.icon_color = "text";
+    if (unset("idle_height")) c.idle_height = 56;
+    if (unset("blur")) c.blur = 50;
+    c.autoHeight = unset("height");
+    // The thumbnail fills the card's height on the right, inset like the
+    // round icon it replaces.
+    if (c.show_cover) {
+      const height = c.autoHeight ? this._bubbleHeight(c) : Number(c.height) || 56;
+      c.cover_size = Math.max(32, height - 16);
+    }
+    return c;
   }
 
   getCardSize() {
@@ -312,10 +496,29 @@ class MinimalMusicPlayer extends HTMLElement {
 
   connectedCallback() {
     this._startTicker();
+    if (typeof ResizeObserver === "function") {
+      if (!this._resizeObserver) {
+        this._resizeObserver = new ResizeObserver(() => this._checkOverflow());
+      }
+      this._resizeObserver.observe(this);
+    }
+    if (this._built) {
+      // The theme that reaches the card is only known once it is on the page.
+      if (this._resolveStyle() !== this._style) {
+        this._built = false;
+        if (this._hass) {
+          this._build();
+          this._update();
+        }
+      } else {
+        this._checkOverflow();
+      }
+    }
   }
 
   disconnectedCallback() {
     this._stopTicker();
+    if (this._resizeObserver) this._resizeObserver.disconnect();
   }
 
   /* ------------------------------------------------------ entity plumbing */
@@ -440,6 +643,8 @@ class MinimalMusicPlayer extends HTMLElement {
   /* ---------------------------------------------------------------- build */
 
   _build() {
+    this._style = this._resolveStyle();
+    this._config = this._effectiveConfig(this._style);
     const c = this._config;
     const root = this.shadowRoot;
     root.innerHTML = "";
@@ -449,15 +654,17 @@ class MinimalMusicPlayer extends HTMLElement {
     root.appendChild(style);
 
     const card = document.createElement("ha-card");
-    card.className = "card";
+    card.className = this._style === "bubble" ? "card bubble" : "card";
     card.innerHTML = `
+      <div class="surface"></div>
       <div class="bg"></div>
       <div class="scrim"></div>
       <div class="cover"></div>
       <div class="content">
         <div class="chips"></div>
         <div class="spacer"></div>
-        <div class="info"><div class="marquee"><span class="text"></span></div></div>
+        <div class="icon"></div>
+        <div class="info"><div class="marquee"><span class="text"></span></div><div class="sub"></div></div>
         <div class="row">
           <div class="controls"></div>
           <div class="times"></div>
@@ -465,6 +672,19 @@ class MinimalMusicPlayer extends HTMLElement {
         <div class="volume"><input type="range" min="0" max="100" step="1" /></div>
       </div>
       <div class="progress"><div class="fill"></div></div>
+      <div class="browse">
+        <div class="b-bar">
+          <label class="b-field">
+            <svg viewBox="0 0 24 24"><path d="${ICONS.search}"/></svg>
+            <input type="search" autocomplete="off" spellcheck="false" />
+          </label>
+          <button type="button" class="b-filter"></button>
+          <button type="button" class="b-close" aria-label="Close">
+            <svg viewBox="0 0 24 24"><path d="${ICONS.close}"/></svg>
+          </button>
+        </div>
+        <div class="b-list"></div>
+      </div>
     `;
     root.appendChild(card);
 
@@ -476,12 +696,18 @@ class MinimalMusicPlayer extends HTMLElement {
       info: card.querySelector(".info"),
       marquee: card.querySelector(".marquee"),
       text: card.querySelector(".text"),
+      sub: card.querySelector(".sub"),
+      icon: card.querySelector(".icon"),
       controls: card.querySelector(".controls"),
       times: card.querySelector(".times"),
       volume: card.querySelector(".volume"),
       slider: card.querySelector(".volume input"),
       progress: card.querySelector(".progress"),
       fill: card.querySelector(".fill"),
+      browse: card.querySelector(".browse"),
+      search: card.querySelector(".browse input"),
+      filter: card.querySelector(".b-filter"),
+      list: card.querySelector(".b-list"),
       buttons: {},
     };
 
@@ -494,6 +720,12 @@ class MinimalMusicPlayer extends HTMLElement {
 
     this._buildChips();
     this._buildControls();
+    this._buildBrowse();
+
+    this._els.icon.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      this._handleAction(c.tap_action);
+    });
 
     // Card-level tap / hold on the artwork itself.
     const surface = card.querySelector(".scrim");
@@ -588,6 +820,20 @@ class MinimalMusicPlayer extends HTMLElement {
         path: button.querySelector("path"),
       };
     }
+
+    if (c.browse !== "never") {
+      const button = document.createElement("button");
+      button.className = "btn btn-browse";
+      button.type = "button";
+      button.setAttribute("aria-label", "Choose something to play");
+      button.innerHTML = `<svg viewBox="0 0 24 24"><path d="${ICONS.browse}"/></svg>`;
+      button.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        this._openBrowse();
+      });
+      container.appendChild(button);
+      this._els.browseButton = button;
+    }
   }
 
   /* --------------------------------------------------------------- update */
@@ -605,6 +851,9 @@ class MinimalMusicPlayer extends HTMLElement {
       return;
     }
     this.style.display = "";
+    this._compact = idle && c.idle === "compact";
+    this._els.card.classList.toggle("compact", this._compact);
+    this._applyHeight();
     this._els.card.classList.toggle("idle", idle);
     this._els.card.classList.toggle("dim-idle", idle && c.idle === "dim");
 
@@ -614,6 +863,7 @@ class MinimalMusicPlayer extends HTMLElement {
     this._updateControls(stateObj, state);
     this._updateProgress(stateObj);
     this._updateVolume(stateObj);
+    this._updateBrowseButton(entityId, idle);
   }
 
   _updateBackground(stateObj) {
@@ -625,6 +875,15 @@ class MinimalMusicPlayer extends HTMLElement {
         this._els.bg.style.backgroundImage = next;
       }
       this._els.card.classList.toggle("no-art", !url);
+    }
+
+    if (this._style === "bubble") {
+      const icon = this._els.icon;
+      if (icon.style.backgroundImage !== next) icon.style.backgroundImage = next;
+      icon.classList.toggle("has-img", !!url);
+      if (!url && !icon.innerHTML) {
+        icon.innerHTML = `<svg viewBox="0 0 24 24"><path d="${ICONS.speaker}"/></svg>`;
+      }
     }
 
     if (this._config.show_cover) {
@@ -649,8 +908,18 @@ class MinimalMusicPlayer extends HTMLElement {
       state: stateName(stateObj) || "",
     };
 
-    const template = idle || !values.title ? c.idle_format : c.title_format;
-    const text = renderTemplate(template, values) || values.name;
+    let text;
+    let sub = "";
+    if (this._style === "bubble") {
+      // Bubble's two lines: the title in bold, the artist under it.
+      const playingSomething = !idle && values.title;
+      text = playingSomething ? values.title : values.name;
+      sub = playingSomething ? values.artist || values.album || values.name : "";
+    } else {
+      const template = idle || !values.title ? c.idle_format : c.title_format;
+      text = renderTemplate(template, values) || values.name;
+    }
+    if (this._els.sub.textContent !== sub) this._els.sub.textContent = sub;
 
     if (this._els.text.textContent !== text) {
       this._els.text.textContent = text;
@@ -675,12 +944,19 @@ class MinimalMusicPlayer extends HTMLElement {
     });
   }
 
+  _chipsVisible() {
+    const c = this._config;
+    return (
+      c.show_chips === "always" ||
+      (c.show_chips === "auto" && this._entities.length > 1)
+    );
+  }
+
   _updateChips(activeId) {
     const c = this._config;
-    const visible =
-      c.show_chips === "always" ||
-      (c.show_chips === "auto" && this._entities.length > 1);
+    const visible = this._chipsVisible();
     this._els.chips.style.display = visible ? "" : "none";
+    this._els.card.classList.toggle("no-chips", !visible);
     if (!visible) return;
 
     for (const conf of this._entities) {
@@ -719,11 +995,23 @@ class MinimalMusicPlayer extends HTMLElement {
       }
     }
 
-    const chips = this._els.chips;
-    chips.classList.toggle(
-      "overflowing",
-      chips.scrollWidth > chips.clientWidth + 2,
-    );
+    this._checkOverflow();
+  }
+
+  /* Whether the chips run past the edge can only be measured once the card
+   * is on the page and laid out, and it changes with the card's width, so
+   * measure after the frame and again whenever the card is resized. */
+  _checkOverflow() {
+    if (this._overflowFrame) return;
+    this._overflowFrame = requestAnimationFrame(() => {
+      this._overflowFrame = null;
+      const chips = this._els.chips;
+      if (!chips) return;
+      chips.classList.toggle(
+        "overflowing",
+        chips.scrollWidth > chips.clientWidth + 2,
+      );
+    });
   }
 
   _updateControls(stateObj, state) {
@@ -966,6 +1254,258 @@ class MinimalMusicPlayer extends HTMLElement {
     });
   }
 
+  /* --------------------------------------------------------------- browse */
+
+  _buildBrowse() {
+    const els = this._els;
+    els.browse.addEventListener("click", (ev) => ev.stopPropagation());
+    els.browse.addEventListener("pointerdown", (ev) => ev.stopPropagation());
+    els.card.querySelector(".b-close").addEventListener("click", () =>
+      this._closeBrowse(),
+    );
+    els.filter.addEventListener("click", () => {
+      const i = BROWSE_ORDER.indexOf(this._browseFilter);
+      this._browseFilter = BROWSE_ORDER[(i + 1) % BROWSE_ORDER.length];
+      this._refreshBrowse();
+    });
+    // Keys typed here belong to the field, not to Home Assistant's
+    // dashboard shortcuts.
+    els.search.addEventListener("keydown", (ev) => {
+      ev.stopPropagation();
+      if (ev.key === "Escape") this._closeBrowse();
+      if (ev.key === "Enter") {
+        const first = els.list.querySelector(".b-item");
+        if (first) first.click();
+      }
+    });
+    els.search.addEventListener("input", () => {
+      clearTimeout(this._browseTimer);
+      this._browseTimer = window.setTimeout(() => this._refreshBrowse(), 350);
+    });
+  }
+
+  /* Music Assistant players are recognised from the entity registry entry
+   * the frontend already holds. Null when that is not available (very old
+   * Home Assistant), in which case the button is offered and the lookup on
+   * open decides. */
+  _isMusicAssistant(entityId) {
+    const reg = this._hass && this._hass.entities;
+    if (!reg) return null;
+    const entry = reg[entityId];
+    return !!entry && entry.platform === "music_assistant";
+  }
+
+  _updateBrowseButton(entityId, idle) {
+    const button = this._els.browseButton;
+    if (!button) return;
+    const mode = this._config.browse;
+    const show =
+      this._isMusicAssistant(entityId) !== false &&
+      (mode === "always" || idle);
+    button.classList.toggle("hidden", !show);
+    if (this._browsing && this._isMusicAssistant(entityId) === false) {
+      this._closeBrowse();
+    }
+  }
+
+  _configEntry(entityId) {
+    if (!this._entryIds[entityId]) {
+      this._entryIds[entityId] = this._hass
+        .callWS({ type: "config/entity_registry/get", entity_id: entityId })
+        .then((entry) => {
+          if (!entry || entry.platform !== "music_assistant") {
+            const err = new Error("not a Music Assistant player");
+            err.notMusicAssistant = true;
+            throw err;
+          }
+          return entry.config_entry_id;
+        });
+      // Do not cache a failure: the next open should try again.
+      this._entryIds[entityId].catch(() => {
+        delete this._entryIds[entityId];
+      });
+    }
+    return this._entryIds[entityId];
+  }
+
+  _maResponse(service, data) {
+    return this._configEntry(this._activeEntity()).then((entryId) =>
+      this._hass
+        .callWS({
+          type: "call_service",
+          domain: "music_assistant",
+          service,
+          service_data: { config_entry_id: entryId, ...data },
+          return_response: true,
+        })
+        .then((result) => (result && result.response) || {}),
+    );
+  }
+
+  /* One place decides the card's height: the picker wins, then the compact
+   * idle row, otherwise the configured height from the stylesheet. */
+  _applyHeight() {
+    const c = this._config;
+    let height = "";
+    if (this._browsing) {
+      height = `${Math.max(c.height, Number(c.browse_height) || 0)}px`;
+    } else if (this._compact) {
+      height = `${Number(c.idle_height) || 52}px`;
+    } else if (c.autoHeight) {
+      height = `${this._bubbleHeight(c)}px`;
+    }
+    if (this._els.card.style.height !== height) {
+      this._els.card.style.height = height;
+    }
+  }
+
+  _openBrowse() {
+    if (this._browsing) return;
+    const els = this._els;
+    this._browsing = true;
+    els.card.classList.add("browsing");
+    this._applyHeight();
+    els.search.value = "";
+    els.search.placeholder = `Search · ${this._friendlyName(this._activeEntity())}`;
+    this._refreshBrowse();
+    // On a phone the keyboard would cover the recents you opened this for.
+    const coarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+    if (!coarse) els.search.focus();
+  }
+
+  _closeBrowse() {
+    if (!this._browsing) return;
+    this._browsing = false;
+    this._browseSeq++;
+    clearTimeout(this._browseTimer);
+    const els = this._els;
+    els.card.classList.remove("browsing");
+    this._applyHeight();
+    els.search.blur();
+    els.list.innerHTML = "";
+  }
+
+  _refreshBrowse() {
+    const els = this._els;
+    const filter = BROWSE_FILTERS[this._browseFilter];
+    els.filter.textContent = filter.label;
+    const query = els.search.value.trim();
+    const seq = ++this._browseSeq;
+    const current = () => this._browsing && seq === this._browseSeq;
+
+    if (query.length < 2) {
+      // Recents: what was started from this card first, topped up with what
+      // Music Assistant last played.
+      const local = loadRecent().filter((i) => filter.types.includes(i.media_type));
+      this._renderBrowse(local, local.length ? "" : "Loading…");
+      const types = filter.types.filter((t) => t === "playlist" || t === "radio");
+      Promise.all(
+        types.map((media_type) =>
+          this._maResponse("get_library", {
+            media_type,
+            order_by: "last_played_desc",
+            limit: 8,
+          }).then((r) => r.items || []),
+        ),
+      )
+        .then((lists) => {
+          if (!current()) return;
+          const merged = local.slice();
+          const longest = Math.max(0, ...lists.map((l) => l.length));
+          for (let i = 0; i < longest; i++) {
+            for (const list of lists) if (list[i]) merged.push(list[i]);
+          }
+          this._renderBrowse(this._dedupe(merged).slice(0, RECENT_MAX), "Nothing played yet");
+        })
+        .catch((err) => {
+          if (current()) this._renderBrowse(local, this._browseError(err));
+        });
+      return;
+    }
+
+    this._renderBrowse([], "Searching…");
+    this._maResponse("search", {
+      name: query,
+      media_type: filter.types,
+      limit: 5,
+    })
+      .then((result) => {
+        if (!current()) return;
+        const items = [];
+        for (const type of filter.types) {
+          for (const item of result[RESULT_KEYS[type]] || []) items.push(item);
+        }
+        this._renderBrowse(this._dedupe(items), "No results");
+      })
+      .catch((err) => {
+        if (current()) this._renderBrowse([], this._browseError(err));
+      });
+  }
+
+  _browseError(err) {
+    return err && err.notMusicAssistant
+      ? "This speaker is not a Music Assistant player"
+      : "Music Assistant did not answer";
+  }
+
+  _dedupe(items) {
+    const seen = {};
+    return items.filter((item) => {
+      if (!item || !item.uri || seen[item.uri]) return false;
+      seen[item.uri] = true;
+      return true;
+    });
+  }
+
+  _renderBrowse(items, emptyText) {
+    const list = this._els.list;
+    list.innerHTML = "";
+    list.scrollTop = 0;
+    if (!items.length) {
+      const empty = document.createElement("div");
+      empty.className = "b-empty";
+      empty.textContent = emptyText;
+      list.appendChild(empty);
+      return;
+    }
+    for (const item of items) {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "b-item";
+      row.innerHTML = `
+        <span class="b-art"><svg viewBox="0 0 24 24"><path d=""/></svg></span>
+        <span class="b-text"><span class="b-name"></span><span class="b-sub"></span></span>
+      `;
+      const art = row.querySelector(".b-art");
+      const url = imageUrl(item.image);
+      row.querySelector("path").setAttribute(
+        "d",
+        item.media_type === "radio" ? ICONS.radio : ICONS.note,
+      );
+      if (url) {
+        art.style.backgroundImage = `url("${url}")`;
+        art.classList.add("has-img");
+      }
+      row.querySelector(".b-name").textContent = item.name || item.uri;
+      row.querySelector(".b-sub").textContent = itemSubtitle(item);
+      row.addEventListener("click", () => this._playItem(item));
+      list.appendChild(row);
+    }
+  }
+
+  _playItem(item) {
+    const entityId = this._activeEntity();
+    this._selected = entityId;
+    this._call("music_assistant", "play_media", {
+      entity_id: entityId,
+      media_id: item.uri,
+      media_type: item.media_type,
+      enqueue: "replace",
+    });
+    saveRecent(item);
+    this._closeBrowse();
+  }
+
   /* --------------------------------------------------------------- ticker */
 
   _startTicker() {
@@ -986,6 +1526,18 @@ class MinimalMusicPlayer extends HTMLElement {
 
   /* ------------------------------------------------------------------ css */
 
+  /* A number from the config wins; otherwise the corners come from the
+   * theme, the way every other card on the dashboard gets them. */
+  _radius() {
+    const r = this._config.radius;
+    if (r !== null && r !== undefined && r !== "" && !isNaN(Number(r))) {
+      return `${Number(r)}px`;
+    }
+    return this._style === "bubble"
+      ? "var(--bubble-media-player-border-radius, var(--bubble-border-radius, 28px))"
+      : "var(--ha-card-border-radius, 12px)";
+  }
+
   _css() {
     const c = this._config;
     const fit = c.artwork_fit === "contain" ? "contain" : "cover";
@@ -994,7 +1546,7 @@ class MinimalMusicPlayer extends HTMLElement {
         --mmp-accent: ${cssColor(c.accent, "#ffffff")};
         --mmp-icon-color: ${cssColor(c.icon_color, "#ffffff")};
         --mmp-height: ${c.height}px;
-        --mmp-radius: ${c.radius}px;
+        --mmp-radius: ${this._radius()};
         --mmp-icon: ${c.control_size}px;
         --mmp-font: ${c.font_size}px;
         --mmp-cover: ${c.cover_size}px;
@@ -1309,7 +1861,327 @@ class MinimalMusicPlayer extends HTMLElement {
         transition: transform 500ms linear;
       }
 
+      /* ----------------------------------------------------------- browse */
+      .card { transition: height 200ms ease; }
+      .browse {
+        position: absolute;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        left: 0;
+        z-index: 3;
+        display: none;
+        flex-direction: column;
+        padding: 10px 12px 8px;
+        box-sizing: border-box;
+        background: rgba(12, 12, 16, 0.72);
+      }
+      /* Blur the artwork itself rather than using backdrop-filter, which
+         smears the hidden layers into streaks in Chrome. */
+      .card.browsing .bg { filter: blur(20px); }
+      .card.browsing .browse { display: flex; }
+      .card.browsing .content,
+      .card.browsing .progress,
+      .card.browsing .cover { visibility: hidden; }
+
+      .b-bar { display: flex; align-items: center; flex: 0 0 auto; }
+      .b-bar > * + * { margin-left: 6px; }
+      .b-field {
+        flex: 1 1 auto;
+        min-width: 0;
+        display: flex;
+        align-items: center;
+        height: 30px;
+        padding: 0 10px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.12);
+      }
+      .b-field svg { width: 16px; height: 16px; fill: currentColor; opacity: 0.6; flex: 0 0 auto; }
+      .b-field input {
+        flex: 1 1 auto;
+        min-width: 0;
+        margin-left: 6px;
+        border: 0;
+        outline: 0;
+        background: none;
+        color: inherit;
+        font: inherit;
+        font-size: 14px;
+        -webkit-appearance: none;
+        appearance: none;
+      }
+      .b-field input::placeholder { color: rgba(255, 255, 255, 0.5); }
+      .b-field input::-webkit-search-cancel-button { display: none; }
+      .b-filter,
+      .b-close {
+        flex: 0 0 auto;
+        height: 30px;
+        border: 0;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.12);
+        color: inherit;
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      .b-filter { padding: 0 11px; min-width: 52px; }
+      .b-close { width: 30px; padding: 0; line-height: 0; }
+      .b-close svg { width: 16px; height: 16px; fill: currentColor; }
+
+      .b-list {
+        flex: 1 1 auto;
+        min-height: 0;
+        margin: 8px -6px 0;
+        overflow-y: auto;
+        scrollbar-width: none;
+        /* Hint that the list goes on below the edge. */
+        -webkit-mask-image: linear-gradient(to bottom, #000 85%, transparent 100%);
+        mask-image: linear-gradient(to bottom, #000 85%, transparent 100%);
+      }
+      .b-list::-webkit-scrollbar { display: none; }
+      .b-empty { padding: 10px 6px; font-size: 13px; opacity: 0.6; }
+      .b-item {
+        display: flex;
+        align-items: center;
+        width: 100%;
+        padding: 5px 6px;
+        border: 0;
+        border-radius: 10px;
+        background: none;
+        color: inherit;
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
+      }
+      .b-item:hover { background: rgba(255, 255, 255, 0.1); }
+      /* Own rule: an unknown pseudo-class would drop :hover with it. */
+      .b-item:focus-visible { background: rgba(255, 255, 255, 0.1); outline: 0; }
+      .b-art {
+        width: 34px;
+        height: 34px;
+        flex: 0 0 auto;
+        border-radius: 6px;
+        background-color: rgba(255, 255, 255, 0.12);
+        background-size: cover;
+        background-position: center;
+        display: grid;
+        place-items: center;
+      }
+      .b-art svg { width: 18px; height: 18px; fill: currentColor; opacity: 0.6; }
+      .b-art.has-img svg { display: none; }
+      .b-text { display: flex; flex-direction: column; min-width: 0; margin-left: 10px; }
+      .b-name, .b-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .b-name { font-size: 14px; }
+      .b-sub { font-size: 11px; opacity: 0.6; margin-top: 2px; }
+
+      /* ---------------------------------------------------- compact idle
+         Nothing playing: one low row with the speakers and the button to
+         pick something. No text line unless there are no chips to name
+         the speaker, no transport buttons, no bar. */
+      .card.compact .content {
+        flex-direction: row;
+        align-items: center;
+        padding: 0 10px 0 12px;
+      }
+      .card.compact .content > * + * { margin-top: 0; margin-left: 8px; }
+      .card.compact .chips { flex: 1 1 auto; min-width: 0; margin: 0; }
+      .card.compact .spacer,
+      .card.compact .volume,
+      .card.compact .times,
+      .card.compact .progress,
+      .card.compact .cover { display: none; }
+      .card.compact .info { display: none; flex: 1 1 auto; }
+      .card.compact.no-chips .info { display: block; }
+      .card.compact .row { flex: 0 0 auto; margin-left: auto; }
+      .card.compact .controls .btn { display: none; }
+      .card.compact .controls .btn.btn-browse { display: inline-flex; margin-left: 0; }
+      .card.compact .controls .btn.btn-browse.hidden { display: none; }
+
+      /* Only the Bubble layout uses these. */
+      .icon, .sub, .surface { display: none; }
+
+      /* ------------------------------------------------------ bubble style
+         Bubble Card's media player: a 56px row in the theme's colours with
+         a round cover, title and artist on two lines and round buttons, the
+         play button filled with the accent. Every colour and radius reads
+         Bubble Card's own variables first, so a Bubble dashboard styles it
+         the same way it styles the rest. */
+      .card.bubble {
+        --mmp-bubble-accent: var(--bubble-accent-color, var(--bubble-default-color, rgb(5, 107, 184)));
+        --mmp-bubble-sub: var(--bubble-sub-button-background-color, var(--bubble-secondary-background-color, var(--card-background-color, var(--ha-card-background, rgba(127, 127, 127, 0.2)))));
+        background: var(--bubble-media-player-main-background-color, var(--bubble-main-background-color, var(--background-color-2, var(--secondary-background-color, #2b2b31))));
+        color: var(--primary-text-color, #fff);
+        box-shadow: var(--bubble-media-player-box-shadow, var(--bubble-box-shadow, none));
+        border: var(--bubble-border, none);
+      }
+      /* Glass themes (Frosted Glass and the like) publish their blur and
+         tint as variables and leave the card itself transparent; this layer
+         paints them, so the card turns to glass without card-mod. Themes
+         without them get nothing from it. */
+      .card.bubble .surface {
+        display: block;
+        position: absolute;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        left: 0;
+        border-radius: inherit;
+        pointer-events: none;
+        background: var(--ha-card-glass-tint, transparent);
+        box-shadow: var(--ha-card-glass-inset-shadow, none);
+        -webkit-backdrop-filter: var(--ha-card-backdrop-filter, none);
+        backdrop-filter: var(--ha-card-backdrop-filter, none);
+      }
+      /* Bubble's cover_background: the artwork blurred and half faded. */
+      .card.bubble .bg { opacity: 0.5; }
+      .card.bubble.no-art .bg { background: none; }
+      .card.bubble .scrim { background: none; }
+      .card.bubble .content {
+        flex-direction: row;
+        flex-wrap: wrap;
+        align-items: center;
+        align-content: space-between;
+        padding: 0;
+      }
+      .card.bubble .content > * + * { margin-top: 0; }
+      .card.bubble .spacer,
+      .card.bubble .cover { display: none; }
+
+      /* Thumbnail: the full height of the card on the right, in place of
+         the round icon. */
+      .card.bubble { --mmp-cover-inset: 8px; }
+      .card.bubble.has-cover .cover {
+        display: block;
+        top: var(--mmp-cover-inset);
+        bottom: auto;
+        border-radius: var(--bubble-media-player-icon-border-radius, var(--bubble-icon-border-radius, var(--mmp-cover-radius)));
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+      }
+      .card.bubble.has-cover .icon { display: none; }
+      /* The standard layout keeps its text clear of the thumbnail with
+         padding; here the whole content box already stops short of it. */
+      .card.bubble .info,
+      .card.bubble .row,
+      .card.bubble .volume { padding-left: 0; padding-right: 0; }
+      .card.bubble.has-cover .info { margin-left: 16px; }
+      .card.bubble.has-cover.cover-right .content { padding-right: calc(var(--mmp-cover) + 2 * var(--mmp-cover-inset)); }
+      .card.bubble.has-cover.cover-left .content { padding-left: calc(var(--mmp-cover) + 2 * var(--mmp-cover-inset)); }
+      .card.bubble.has-cover .chips { margin: 0; }
+      .card.bubble .chips {
+        flex: 0 0 100%;
+        box-sizing: border-box;
+        margin: 0;
+        padding: 8px 8px 0;
+      }
+      .card.bubble .volume { flex: 0 0 100%; box-sizing: border-box; padding: 0 12px 8px; }
+      .card.bubble .icon {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex: 0 0 38px;
+        width: 38px;
+        height: 38px;
+        margin: 9px 4px 9px 9px;
+        border-radius: var(--bubble-media-player-icon-border-radius, var(--bubble-icon-border-radius, var(--bubble-border-radius, 50%)));
+        background-color: var(--bubble-media-player-icon-background-color, var(--bubble-icon-background-color, var(--mmp-bubble-sub)));
+        background-size: cover;
+        background-position: center;
+        overflow: hidden;
+        cursor: pointer;
+      }
+      .card.bubble .icon svg { width: 22px; height: 22px; fill: currentColor; opacity: 0.6; }
+      .card.bubble .icon.has-img svg { display: none; }
+      .card.bubble .info { flex: 1 1 0; min-width: 0; margin: 0 16px 0 4px; }
+      .card.bubble .marquee .text {
+        font-size: 13px;
+        font-weight: 600;
+        letter-spacing: 0;
+        text-shadow: none;
+      }
+      .card.bubble .sub {
+        display: block;
+        margin-top: 2px;
+        font-size: 12px;
+        opacity: 0.7;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .card.bubble .sub:empty { display: none; }
+      /* The row is Bubble's 56px whatever sits above it, and a lone row is
+         centred in a card made taller for the thumbnail. */
+      .card.bubble .row { flex: 0 0 auto; margin-right: 10px; min-height: 56px; }
+      .card.bubble.no-chips .content { align-content: center; }
+      .card.bubble .times { text-shadow: none; }
+
+      .card.bubble .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 36px;
+        height: 36px;
+        padding: 0;
+        margin: 0;
+        border-radius: var(--bubble-media-player-buttons-border-radius, var(--bubble-border-radius, 18px));
+        background: var(--bubble-media-player-button-background-color, transparent);
+      }
+      .card.bubble .btn.hidden { display: none; }
+      .card.bubble .btn:not(.hidden) ~ .btn { margin-left: 8px; }
+      .card.bubble .btn:hover { transform: none; }
+      .card.bubble .btn svg { width: 20px; height: 20px; filter: none; }
+      .card.bubble .btn.on { color: var(--mmp-bubble-accent); }
+      .card.bubble .btn-play {
+        background: var(--mmp-bubble-accent);
+        color: var(--bubble-media-player-play-pause-icon-color, var(--bubble-button-active-icon-color, var(--primary-background-color, #fff)));
+      }
+
+      /* Speaker chips as Bubble sub-buttons. */
+      .card.bubble .chip {
+        height: 36px;
+        padding: 0 10px 0 6px;
+        border: 0;
+        border-radius: var(--bubble-sub-button-border-radius, var(--bubble-border-radius, 18px));
+        background: var(--mmp-bubble-sub);
+        color: var(--primary-text-color, #fff);
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+      }
+      .card.bubble .chip + .chip { margin-left: 8px; }
+      .card.bubble .chip.no-label { padding: 0 6px; }
+      .card.bubble .chip.no-art { padding-left: 10px; }
+      .card.bubble .chip-art { width: 24px; height: 24px; }
+      .card.bubble .chip.active { background: var(--mmp-bubble-accent); color: #fff; }
+
+      .card.bubble.compact .content { flex-wrap: nowrap; padding: 0 10px 0 0; }
+      .card.bubble.compact .content > * + * { margin-left: 0; }
+      .card.bubble.compact .chips { flex: 1 1 auto; min-width: 0; padding: 0 8px 0 10px; }
+      .card.bubble.compact .icon { display: none; }
+      .card.bubble.compact.no-chips .icon { display: flex; }
+      .card.bubble.compact .row { margin-right: 0; }
+      .card.bubble.compact.has-cover.cover-right .content,
+      .card.bubble.compact.has-cover.cover-left .content { padding: 0 10px 0 0; }
+      .card.bubble.compact.has-cover .cover { display: none; }
+
+      .card.bubble .browse { background: inherit; }
+      .card.bubble .b-field,
+      .card.bubble .b-filter,
+      .card.bubble .b-close {
+        height: 36px;
+        background: var(--mmp-bubble-sub);
+        border-radius: var(--bubble-sub-button-border-radius, var(--bubble-border-radius, 18px));
+      }
+      .card.bubble .b-close { width: 36px; }
+      .card.bubble .b-field input::placeholder { color: var(--secondary-text-color, rgba(255, 255, 255, 0.5)); }
+      .card.bubble .b-item { border-radius: var(--bubble-border-radius, 18px); }
+      .card.bubble .b-item:hover { background: rgba(127, 127, 127, 0.15); }
+      .card.bubble .b-item:focus-visible { background: rgba(127, 127, 127, 0.15); }
+      .card.bubble .b-art {
+        border-radius: var(--bubble-media-player-icon-border-radius, var(--bubble-icon-border-radius, var(--bubble-border-radius, 50%)));
+        background-color: var(--mmp-bubble-sub);
+      }
+
       @media (prefers-reduced-motion: reduce) {
+        .card { transition: none; }
         .marquee.scroll .text,
         .eq i,
         .btn.pulse { animation: none; }
@@ -1323,10 +2195,32 @@ customElements.define("minimal-music-player", MinimalMusicPlayer);
 
 /* ----------------------------------------------------------- gui editor */
 
+/* The speakers are edited in a list of their own above the form, so they
+ * can be put in order; the form's entity selector cannot reorder. */
+const EDITOR_ADD_SCHEMA = [
+  { name: "add", selector: { entity: { filter: { domain: "media_player" } } } },
+];
+
 const EDITOR_SCHEMA = [
   {
-    name: "entities",
-    selector: { entity: { multiple: true, filter: { domain: "media_player" } } },
+    type: "grid",
+    name: "",
+    schema: [
+      { name: "theme", selector: { theme: {} } },
+      {
+        name: "card_style",
+        selector: {
+          select: {
+            mode: "dropdown",
+            options: [
+              { value: "auto", label: "Follow the theme" },
+              { value: "theme", label: "Standard" },
+              { value: "bubble", label: "Bubble Card" },
+            ],
+          },
+        },
+      },
+    ],
   },
   { name: "title_format", selector: { text: {} } },
   {
@@ -1422,13 +2316,35 @@ const EDITOR_SCHEMA = [
       {
         name: "idle",
         selector: {
-          select: { mode: "dropdown", options: ["dim", "hide", "show"] },
+          select: { mode: "dropdown", options: ["compact", "dim", "hide", "show"] },
         },
       },
       {
         name: "stop_behavior",
         selector: {
           select: { mode: "dropdown", options: ["stop", "turn_off"] },
+        },
+      },
+      {
+        name: "browse",
+        selector: {
+          select: { mode: "dropdown", options: ["auto", "always", "never"] },
+        },
+      },
+      {
+        name: "browse_height",
+        selector: { number: { min: 160, max: 600, mode: "box" } },
+      },
+      {
+        name: "artwork",
+        selector: {
+          select: {
+            mode: "dropdown",
+            options: [
+              { value: "background", label: "Background" },
+              { value: "none", label: "None" },
+            ],
+          },
         },
       },
       { name: "artwork_position", selector: { text: {} } },
@@ -1444,10 +2360,13 @@ const EDITOR_SCHEMA = [
 
 const EDITOR_LABELS = {
   entities: "Speakers",
+  add: "Add speaker",
+  theme: "Theme",
+  card_style: "Layout",
   title_format: "Text line",
   controls: "Buttons",
   height: "Height (px)",
-  radius: "Corner radius",
+  radius: "Corner radius (empty: theme)",
   control_size: "Icon size",
   font_size: "Font size",
   blur: "Artwork blur",
@@ -1470,6 +2389,9 @@ const EDITOR_LABELS = {
   show_chips: "Speaker chips",
   idle: "When idle",
   stop_behavior: "Stop button",
+  browse: "Pick music button",
+  browse_height: "Picker height (px)",
+  artwork: "Artwork behind the card",
   artwork_position: "Artwork position",
   accent: "Accent colour",
   icon_color: "Icon colour",
@@ -1492,20 +2414,65 @@ class MinimalMusicPlayerEditor extends HTMLElement {
   set hass(hass) {
     this._hass = hass;
     if (this._form) this._form.hass = hass;
+    if (this._addForm) this._addForm.hass = hass;
+    if (this._list) this._renderSpeakers();
+  }
+
+  _speakers() {
+    return (this._config.entities || []).map(normalizeEntity).filter(Boolean);
   }
 
   _data() {
-    const entities = (this._config.entities || [])
-      .map(normalizeEntity)
-      .filter(Boolean)
-      .map((e) => e.entity);
-    return { ...DEFAULTS, ...this._config, entities };
+    return { ...DEFAULTS, ...this._config };
   }
 
   _render() {
     if (!this._form) {
       this.shadowRoot.innerHTML = `
         <style>
+          .label {
+            margin: 0 0 6px;
+            font-size: 14px;
+            color: var(--primary-text-color);
+          }
+          .speakers { margin-bottom: 8px; }
+          .speaker {
+            display: flex;
+            align-items: center;
+            min-height: 40px;
+            padding: 0 4px 0 12px;
+            border: 1px solid var(--divider-color, rgba(127, 127, 127, 0.3));
+            border-radius: 10px;
+          }
+          .speaker + .speaker { margin-top: 6px; }
+          .speaker .name {
+            flex: 1 1 auto;
+            min-width: 0;
+            overflow: hidden;
+            white-space: nowrap;
+            text-overflow: ellipsis;
+            color: var(--primary-text-color);
+          }
+          .speaker .id {
+            margin-left: 6px;
+            font-size: 12px;
+            color: var(--secondary-text-color);
+          }
+          .speaker button {
+            flex: 0 0 auto;
+            width: 34px;
+            height: 34px;
+            border: 0;
+            border-radius: 50%;
+            background: none;
+            color: var(--secondary-text-color);
+            cursor: pointer;
+            line-height: 0;
+          }
+          .speaker button:hover { background: rgba(127, 127, 127, 0.15); }
+          .speaker button[disabled] { opacity: 0.25; pointer-events: none; }
+          .speaker svg { width: 20px; height: 20px; fill: currentColor; }
+          .add { display: block; margin-bottom: 16px; }
           .hint {
             margin-top: 12px;
             font-size: 12px;
@@ -1514,7 +2481,28 @@ class MinimalMusicPlayerEditor extends HTMLElement {
           }
           code { font-size: 11px; }
         </style>
+        <div class="label">Speakers</div>
+        <div class="speakers"></div>
       `;
+      this._list = this.shadowRoot.querySelector(".speakers");
+
+      this._addForm = document.createElement("ha-form");
+      this._addForm.className = "add";
+      this._addForm.schema = EDITOR_ADD_SCHEMA;
+      this._addForm.data = {};
+      this._addForm.computeLabel = (schema) =>
+        EDITOR_LABELS[schema.name] || schema.name;
+      this._addForm.addEventListener("value-changed", (ev) => {
+        ev.stopPropagation();
+        const id = ev.detail.value && ev.detail.value.add;
+        this._addForm.data = {};
+        if (!id) return;
+        const speakers = this._speakers();
+        if (speakers.some((e) => e.entity === id)) return;
+        this._setSpeakers(speakers.concat({ entity: id }));
+      });
+      this.shadowRoot.appendChild(this._addForm);
+
       this._form = document.createElement("ha-form");
       this._form.schema = EDITOR_SCHEMA;
       this._form.computeLabel = (schema) =>
@@ -1531,26 +2519,75 @@ class MinimalMusicPlayerEditor extends HTMLElement {
         "in YAML. <code>tap_action</code>, <code>hold_action</code> and per-speaker names are YAML-only too.";
       this.shadowRoot.appendChild(hint);
     }
-    if (this._hass) this._form.hass = this._hass;
+    if (this._hass) {
+      this._form.hass = this._hass;
+      this._addForm.hass = this._hass;
+    }
     this._form.data = this._data();
+    this._renderSpeakers();
+  }
+
+  _renderSpeakers() {
+    const list = this._list;
+    const speakers = this._speakers();
+    list.innerHTML = "";
+    const states = (this._hass && this._hass.states) || {};
+
+    speakers.forEach((conf, index) => {
+      const row = document.createElement("div");
+      row.className = "speaker";
+      const stateObj = states[conf.entity];
+      const name =
+        conf.name || (stateObj && stateObj.attributes.friendly_name) || conf.entity;
+      row.innerHTML = `
+        <span class="name"></span>
+        <button type="button" data-move="-1" title="Move up"><svg viewBox="0 0 24 24"><path d="M7.41,15.41L12,10.83L16.59,15.41L18,14L12,8L6,14L7.41,15.41Z"/></svg></button>
+        <button type="button" data-move="1" title="Move down"><svg viewBox="0 0 24 24"><path d="M7.41,8.58L12,13.17L16.59,8.58L18,10L12,16L6,10L7.41,8.58Z"/></svg></button>
+        <button type="button" data-remove title="Remove"><svg viewBox="0 0 24 24"><path d="${ICONS.close}"/></svg></button>
+      `;
+      const label = row.querySelector(".name");
+      label.textContent = name;
+      if (name !== conf.entity) {
+        const id = document.createElement("span");
+        id.className = "id";
+        id.textContent = conf.entity;
+        label.appendChild(id);
+      }
+      const up = row.querySelector('[data-move="-1"]');
+      const down = row.querySelector('[data-move="1"]');
+      if (index === 0) up.disabled = true;
+      if (index === speakers.length - 1) down.disabled = true;
+      const move = (delta) => {
+        const next = speakers.slice();
+        const [item] = next.splice(index, 1);
+        next.splice(index + delta, 0, item);
+        this._setSpeakers(next);
+      };
+      up.addEventListener("click", () => move(-1));
+      down.addEventListener("click", () => move(1));
+      row.querySelector("[data-remove]").addEventListener("click", () => {
+        this._setSpeakers(speakers.filter((_, i) => i !== index));
+      });
+      list.appendChild(row);
+    });
+  }
+
+  /* Speakers without overrides go back to the YAML as plain ids. */
+  _setSpeakers(speakers) {
+    const entities = speakers.map((e) =>
+      Object.keys(e).length > 1 ? e : e.entity,
+    );
+    this._emit({ ...this._config, entities });
   }
 
   _valueChanged(ev) {
     ev.stopPropagation();
     const value = { ...ev.detail.value };
 
-    // Keep per-entity overrides (name/icon) that the form does not know about.
-    const previous = (this._config.entities || [])
-      .map(normalizeEntity)
-      .filter(Boolean);
-    value.entities = (value.entities || []).map((id) => {
-      const existing = previous.find((e) => e.entity === id);
-      return existing && Object.keys(existing).length > 1 ? existing : id;
-    });
-
     // Drop anything still equal to the default so the YAML stays short.
-    const config = { type: this._config.type || "custom:minimal-music-player" };
+    const config = {};
     for (const [key, val] of Object.entries(value)) {
+      if (key === "entities" || key === "type") continue;
       if (val === undefined || val === null || val === "") continue;
       if (JSON.stringify(val) === JSON.stringify(DEFAULTS[key])) continue;
       config[key] = val;
@@ -1558,8 +2595,16 @@ class MinimalMusicPlayerEditor extends HTMLElement {
     for (const key of ["tap_action", "hold_action", "favorite_action", "idle_format"]) {
       if (this._config[key] !== undefined) config[key] = this._config[key];
     }
+    this._emit({ entities: this._config.entities || [], ...config });
+  }
 
+  _emit(rest) {
+    const config = {
+      type: this._config.type || "custom:minimal-music-player",
+      ...rest,
+    };
     this._config = config;
+    this._renderSpeakers();
     fireEvent(this, "config-changed", { config });
   }
 }

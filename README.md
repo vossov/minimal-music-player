@@ -59,16 +59,73 @@ entities:
     name: Keuken
 ```
 
+The order of the list is the order of the chips. In the GUI editor the
+speakers have their own list with up/down arrows to reorder them, a cross to
+remove one and a picker below to add one.
+
 The card follows whichever player is playing. Tap a chip to control a specific
 one; that choice sticks until that player stops. Long-press (right click) a
 chip for the more-info dialog.
+
+### Theme and layout
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `theme` | string | – | A Home Assistant theme for this card only, like the `theme` option of the built-in cards. |
+| `card_style` | `auto` \| `theme` \| `bubble` | `auto` | The layout. `auto` picks it from the theme in effect. |
+
+Nothing needs setting: the card follows whatever theme reaches it — from the
+profile, the dashboard, the view or the `theme` option. `theme` is only for
+giving this one card a different theme than its dashboard; it puts that
+theme's variables on the card, in its light or dark mode as Home Assistant is
+set.
+
+`auto` switches to the Bubble layout when the theme in effect is made for
+Bubble Card: when it sets Bubble Card's variables (`--bubble-main-background-color`,
+`--bubble-accent-color`, `--bubble-border-radius`, …), as
+[Frosted Glass](https://github.com/wessamlauf/homeassistant-frosted-glass-themes)
+does, or when its name contains *Bubble*, as
+[Clooos' Bubble theme](https://github.com/Clooos/Bubble) does (it sets none of
+them). Otherwise the standard layout. Set `card_style` to override it.
+
+**Glass themes.** Themes like Frosted Glass make cards transparent and publish
+their frost as variables: `--ha-card-backdrop-filter`, `--ha-card-glass-tint`
+and `--ha-card-glass-inset-shadow`. In the Bubble layout the card paints that
+layer itself, so it turns to glass like the cards around it, without
+card-mod. Themes that do not set them are unaffected.
+
+**Standard** is the artwork card described above: the cover fills the
+background, white text and icons on top of it.
+
+**Bubble** follows the media player of
+[Bubble Card](https://github.com/Clooos/Bubble-Card): a 56 px pill in the
+theme's colours, a round cover, the title in bold with the artist under it,
+round 36 px buttons with the play button filled in the accent colour, and the
+speaker chips as Bubble sub-buttons on a row above. With the
+[Bubble theme](https://github.com/Clooos/Bubble) selected, `auto` switches to
+it by itself. Colours and corners read Bubble Card's variables first
+(`--bubble-accent-color`, `--bubble-media-player-main-background-color`,
+`--bubble-border-radius`, `--bubble-sub-button-background-color`, …), so a
+Bubble dashboard styles the card like the rest; Bubble Card itself does not
+need to be installed.
+
+The Bubble layout brings its own defaults, as Bubble Card has them: no artwork
+behind the card, no progress bar, buttons `[prev, next, play]`, and a height
+of 56 px (104 px with chips). Set any of `artwork: background`,
+`show_progress`, `controls` or `height` and yours wins; with
+`artwork: background` the cover sits blurred and half faded behind it, like
+Bubble's `cover_background`. `show_cover: true` puts a sharp thumbnail on the
+right, as tall as the card, in place of the round cover on the left (the card
+grows to 72 px without chips). Both are in the GUI editor too.
+`title_format` does not apply: the two lines are
+always title and artist.
 
 ### Layout
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `height` | number | `132` | Card height in pixels. |
-| `radius` | number | `18` | Corner radius. |
+| `radius` | number | *theme* | Corner radius in pixels. Leave it out to follow the theme (or Bubble's variables). |
 | `font_size` | number | `15` | Size of the text line. |
 | `control_size` | number | `24` | Icon size. |
 
@@ -190,6 +247,30 @@ Each press lands on a whole percent, so holding a small step does not drift.
 They dim at 0% and 100%. Players that cannot take an absolute level fall back
 to the stepping services.
 
+### Picking something to play
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `browse` | `auto` \| `always` \| `never` | `auto` | The pick-music button. `auto` shows it only while nothing is playing. |
+| `browse_height` | number | `260` | Height of the card while the picker is open. |
+
+When the speaker is idle a small playlist button appears after the controls.
+It opens a search field over the card with your recent playlists and radio
+stations underneath; type to search, tap a result and it plays on the speaker
+you have selected (the placeholder says which one). The pill next to the
+field cycles between **All**, **Music** (playlists, artists, albums, tracks)
+and **Radio**.
+
+This needs a **Music Assistant** player: the card uses Music Assistant's own
+`search`, `get_library` and `play_media` actions, so it searches every
+provider you have set up there — Spotify, TuneIn, Radio Browser, your local
+library. For other `media_player` entities the button does not appear.
+*Music* is a filter on media type, not on provider: if you have more music
+providers than Spotify, their results show up too.
+
+Recents are what you last started from this card (kept in the browser),
+topped up with what Music Assistant last played.
+
 ### Progress and volume
 
 | Option | Type | Default | Description |
@@ -204,7 +285,8 @@ to the stepping services.
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `idle` | `dim` \| `hide` \| `show` | `dim` | What to do when nothing is playing. |
+| `idle` | `compact` \| `dim` \| `hide` \| `show` | `compact` | What to do when nothing is playing. |
+| `idle_height` | number | `52` | Card height in the `compact` idle state. |
 | `tap_action` | action | `more-info` | Tapping the artwork. |
 | `hold_action` | action | `none` | Holding the artwork. |
 | `favorite_action` | action | – | What the heart does. |
@@ -213,6 +295,13 @@ to the stepping services.
 `tap_action`, `hold_action` and `favorite_action` take the standard Home
 Assistant action config (`more-info`, `navigate`, `url`, `toggle`,
 `call-service`, `none`).
+
+`compact` shrinks the card to a single low row while nothing plays: the
+speaker chips (or the speaker's name when there is only one) and the button
+to pick something to play. No transport buttons and no progress bar — there
+is nothing for them to act on. Once something starts, the card grows back to
+its full height. `dim` keeps the full card with faded content, which is how
+it behaved before 1.6.
 
 ## The heart button
 
