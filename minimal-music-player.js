@@ -248,7 +248,8 @@ function renderTemplate(template, values) {
 const DEFAULTS = {
   entities: [],
   height: 132,
-  card_style: "theme", // theme | bubble
+  theme: null, // a Home Assistant theme for this card only
+  card_style: "auto", // auto | theme | bubble
   radius: null, // null: follow the theme (or Bubble Card's variables)
   artwork: "background", // background | none
   artwork_fit: "cover", // cover | contain
@@ -358,6 +359,7 @@ class MinimalMusicPlayer extends HTMLElement {
     if (showChips === true) showChips = "always";
     if (showChips === false) showChips = "never";
 
+    this._raw = config;
     this._config = { ...DEFAULTS, ...config, controls, show_chips: showChips };
 
     // A sharp cover on top of a sharp background is mush, so soften the
@@ -373,8 +375,10 @@ class MinimalMusicPlayer extends HTMLElement {
       this._config.cover_size = maxCover;
     }
 
+    this._base = this._config;
     this._entities = entities;
     this._built = false;
+    this._themeKey = null;
     this.shadowRoot.innerHTML = "";
     if (this._hass) this._build();
   }
@@ -382,8 +386,77 @@ class MinimalMusicPlayer extends HTMLElement {
   set hass(hass) {
     this._hass = hass;
     if (!this._config) return;
+    this._applyTheme();
+    // Switching to or from a Bubble theme changes the layout, not only colours.
+    if (this._built && this._resolveStyle() !== this._style) this._built = false;
     if (!this._built) this._build();
     this._update();
+  }
+
+  /* ---------------------------------------------------------------- theme */
+
+  _themeName() {
+    const c = this._base;
+    if (c.theme) return c.theme;
+    const h = this._hass || {};
+    const selected = h.selectedTheme && h.selectedTheme.theme;
+    return selected || (h.themes && h.themes.theme) || "";
+  }
+
+  /* `auto` picks the Bubble layout when the theme in use is a Bubble theme.
+   * Themes do not declare what they are, so the name is the tell. */
+  _resolveStyle() {
+    const style = this._base.card_style;
+    if (style === "bubble" || style === "theme") return style;
+    return /bubble/i.test(this._themeName()) ? "bubble" : "theme";
+  }
+
+  /* Like the `theme` option of Home Assistant's own cards: the theme's
+   * variables are set on the card, so it looks the way that theme looks
+   * whatever the dashboard uses. Themes with light and dark modes follow
+   * the mode Home Assistant is in. */
+  _applyTheme() {
+    const name = this._base.theme;
+    const themes = this._hass && this._hass.themes;
+    const dark = !!(themes && themes.darkMode);
+    const key = name ? `${name}|${dark}` : "";
+    if (key === this._themeKey) return;
+    this._themeKey = key;
+
+    for (const prop of this._themeProps || []) this.style.removeProperty(prop);
+    this._themeProps = [];
+    const theme = name && themes && themes.themes && themes.themes[name];
+    if (!theme) return;
+
+    const vars = { ...theme };
+    delete vars.modes;
+    if (theme.modes) Object.assign(vars, theme.modes[dark ? "dark" : "light"] || {});
+    for (const [k, v] of Object.entries(vars)) {
+      if (v === null || typeof v === "object") continue;
+      const prop = `--${k}`;
+      this.style.setProperty(prop, String(v));
+      this._themeProps.push(prop);
+    }
+  }
+
+  /* The Bubble layout has defaults of its own -- one row, no artwork
+   * behind it, no progress bar, Bubble's buttons -- but anything set in
+   * the config still wins. */
+  _effectiveConfig(style) {
+    const base = this._base;
+    if (style !== "bubble") return base;
+    const raw = this._raw || {};
+    const c = { ...base };
+    const unset = (key) => raw[key] === undefined;
+    if (unset("artwork")) c.artwork = "none";
+    if (unset("show_progress")) c.show_progress = false;
+    if (unset("controls")) c.controls = ["prev", "next", "play"];
+    if (unset("icon_color")) c.icon_color = "text";
+    if (unset("idle_height")) c.idle_height = 56;
+    if (unset("blur")) c.blur = 50;
+    if (unset("show_cover")) c.show_cover = false;
+    c.autoHeight = unset("height");
+    return c;
   }
 
   getCardSize() {
@@ -393,10 +466,18 @@ class MinimalMusicPlayer extends HTMLElement {
 
   connectedCallback() {
     this._startTicker();
+    if (typeof ResizeObserver === "function") {
+      if (!this._resizeObserver) {
+        this._resizeObserver = new ResizeObserver(() => this._checkOverflow());
+      }
+      this._resizeObserver.observe(this);
+    }
+    if (this._built) this._checkOverflow();
   }
 
   disconnectedCallback() {
     this._stopTicker();
+    if (this._resizeObserver) this._resizeObserver.disconnect();
   }
 
   /* ------------------------------------------------------ entity plumbing */
@@ -521,6 +602,8 @@ class MinimalMusicPlayer extends HTMLElement {
   /* ---------------------------------------------------------------- build */
 
   _build() {
+    this._style = this._resolveStyle();
+    this._config = this._effectiveConfig(this._style);
     const c = this._config;
     const root = this.shadowRoot;
     root.innerHTML = "";
@@ -530,7 +613,7 @@ class MinimalMusicPlayer extends HTMLElement {
     root.appendChild(style);
 
     const card = document.createElement("ha-card");
-    card.className = c.card_style === "bubble" ? "card bubble" : "card";
+    card.className = this._style === "bubble" ? "card bubble" : "card";
     card.innerHTML = `
       <div class="bg"></div>
       <div class="scrim"></div>
@@ -538,7 +621,8 @@ class MinimalMusicPlayer extends HTMLElement {
       <div class="content">
         <div class="chips"></div>
         <div class="spacer"></div>
-        <div class="info"><div class="marquee"><span class="text"></span></div></div>
+        <div class="icon"></div>
+        <div class="info"><div class="marquee"><span class="text"></span></div><div class="sub"></div></div>
         <div class="row">
           <div class="controls"></div>
           <div class="times"></div>
@@ -570,6 +654,8 @@ class MinimalMusicPlayer extends HTMLElement {
       info: card.querySelector(".info"),
       marquee: card.querySelector(".marquee"),
       text: card.querySelector(".text"),
+      sub: card.querySelector(".sub"),
+      icon: card.querySelector(".icon"),
       controls: card.querySelector(".controls"),
       times: card.querySelector(".times"),
       volume: card.querySelector(".volume"),
@@ -593,6 +679,11 @@ class MinimalMusicPlayer extends HTMLElement {
     this._buildChips();
     this._buildControls();
     this._buildBrowse();
+
+    this._els.icon.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      this._handleAction(c.tap_action);
+    });
 
     // Card-level tap / hold on the artwork itself.
     const surface = card.querySelector(".scrim");
@@ -744,6 +835,15 @@ class MinimalMusicPlayer extends HTMLElement {
       this._els.card.classList.toggle("no-art", !url);
     }
 
+    if (this._style === "bubble") {
+      const icon = this._els.icon;
+      if (icon.style.backgroundImage !== next) icon.style.backgroundImage = next;
+      icon.classList.toggle("has-img", !!url);
+      if (!url && !icon.innerHTML) {
+        icon.innerHTML = `<svg viewBox="0 0 24 24"><path d="${ICONS.speaker}"/></svg>`;
+      }
+    }
+
     if (this._config.show_cover) {
       if (this._els.cover.style.backgroundImage !== next) {
         this._els.cover.style.backgroundImage = next;
@@ -766,8 +866,18 @@ class MinimalMusicPlayer extends HTMLElement {
       state: stateName(stateObj) || "",
     };
 
-    const template = idle || !values.title ? c.idle_format : c.title_format;
-    const text = renderTemplate(template, values) || values.name;
+    let text;
+    let sub = "";
+    if (this._style === "bubble") {
+      // Bubble's two lines: the title in bold, the artist under it.
+      const playingSomething = !idle && values.title;
+      text = playingSomething ? values.title : values.name;
+      sub = playingSomething ? values.artist || values.album || values.name : "";
+    } else {
+      const template = idle || !values.title ? c.idle_format : c.title_format;
+      text = renderTemplate(template, values) || values.name;
+    }
+    if (this._els.sub.textContent !== sub) this._els.sub.textContent = sub;
 
     if (this._els.text.textContent !== text) {
       this._els.text.textContent = text;
@@ -792,11 +902,17 @@ class MinimalMusicPlayer extends HTMLElement {
     });
   }
 
+  _chipsVisible() {
+    const c = this._config;
+    return (
+      c.show_chips === "always" ||
+      (c.show_chips === "auto" && this._entities.length > 1)
+    );
+  }
+
   _updateChips(activeId) {
     const c = this._config;
-    const visible =
-      c.show_chips === "always" ||
-      (c.show_chips === "auto" && this._entities.length > 1);
+    const visible = this._chipsVisible();
     this._els.chips.style.display = visible ? "" : "none";
     this._els.card.classList.toggle("no-chips", !visible);
     if (!visible) return;
@@ -837,11 +953,23 @@ class MinimalMusicPlayer extends HTMLElement {
       }
     }
 
-    const chips = this._els.chips;
-    chips.classList.toggle(
-      "overflowing",
-      chips.scrollWidth > chips.clientWidth + 2,
-    );
+    this._checkOverflow();
+  }
+
+  /* Whether the chips run past the edge can only be measured once the card
+   * is on the page and laid out, and it changes with the card's width, so
+   * measure after the frame and again whenever the card is resized. */
+  _checkOverflow() {
+    if (this._overflowFrame) return;
+    this._overflowFrame = requestAnimationFrame(() => {
+      this._overflowFrame = null;
+      const chips = this._els.chips;
+      if (!chips) return;
+      chips.classList.toggle(
+        "overflowing",
+        chips.scrollWidth > chips.clientWidth + 2,
+      );
+    });
   }
 
   _updateControls(stateObj, state) {
@@ -1181,6 +1309,9 @@ class MinimalMusicPlayer extends HTMLElement {
       height = `${Math.max(c.height, Number(c.browse_height) || 0)}px`;
     } else if (this._compact) {
       height = `${Number(c.idle_height) || 52}px`;
+    } else if (c.autoHeight) {
+      // Bubble: a 56px row, plus a row of speaker chips when there are any.
+      height = this._chipsVisible() ? "104px" : "56px";
     }
     if (this._els.card.style.height !== height) {
       this._els.card.style.height = height;
@@ -1361,8 +1492,8 @@ class MinimalMusicPlayer extends HTMLElement {
     if (r !== null && r !== undefined && r !== "" && !isNaN(Number(r))) {
       return `${Number(r)}px`;
     }
-    return this._config.card_style === "bubble"
-      ? "var(--bubble-media-player-border-radius, var(--bubble-border-radius, 32px))"
+    return this._style === "bubble"
+      ? "var(--bubble-media-player-border-radius, var(--bubble-border-radius, 28px))"
       : "var(--ha-card-border-radius, 12px)";
   }
 
@@ -1802,50 +1933,6 @@ class MinimalMusicPlayer extends HTMLElement {
       .b-name { font-size: 14px; }
       .b-sub { font-size: 11px; opacity: 0.6; margin-top: 2px; }
 
-      /* ------------------------------------------------------ bubble style
-         Follows Bubble Card's theme variables where they are set, so the
-         card sits with the rest of a Bubble dashboard. */
-      .card.bubble {
-        box-shadow: var(--bubble-media-player-box-shadow, var(--bubble-box-shadow, none));
-        border: var(--bubble-border, none);
-      }
-      .card.bubble .btn {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        width: calc(var(--mmp-icon) + 12px);
-        height: calc(var(--mmp-icon) + 12px);
-        padding: 0;
-        margin: 0;
-        border-radius: var(--bubble-media-player-buttons-border-radius, var(--bubble-border-radius, 999px));
-        background: var(--bubble-media-player-button-background-color, rgba(255, 255, 255, 0.14));
-      }
-      .card.bubble .btn.hidden { display: none; }
-      .card.bubble .btn:not(.hidden) ~ .btn { margin-left: 8px; }
-      .card.bubble .btn svg {
-        width: calc(var(--mmp-icon) - 4px);
-        height: calc(var(--mmp-icon) - 4px);
-        filter: none;
-      }
-      .card.bubble .btn-play {
-        background: var(--bubble-accent-color, var(--mmp-accent));
-        color: var(--bubble-media-player-play-pause-icon-color, var(--primary-background-color, #101014));
-      }
-      .card.bubble .chip,
-      .card.bubble .b-field,
-      .card.bubble .b-filter,
-      .card.bubble .b-close {
-        border-radius: var(--bubble-sub-button-border-radius, var(--bubble-border-radius, 999px));
-      }
-      .card.bubble .chip {
-        border-color: transparent;
-        background: var(--bubble-sub-button-background-color, rgba(255, 255, 255, 0.14));
-      }
-      .card.bubble .chip.active {
-        background: rgba(255, 255, 255, 0.92);
-      }
-      .card.bubble .b-item { border-radius: var(--bubble-border-radius, 16px); }
-
       /* ---------------------------------------------------- compact idle
          Nothing playing: one low row with the speakers and the button to
          pick something. No text line unless there are no chips to name
@@ -1868,6 +1955,144 @@ class MinimalMusicPlayer extends HTMLElement {
       .card.compact .controls .btn { display: none; }
       .card.compact .controls .btn.btn-browse { display: inline-flex; margin-left: 0; }
       .card.compact .controls .btn.btn-browse.hidden { display: none; }
+
+      /* Only the Bubble layout uses these. */
+      .icon, .sub { display: none; }
+
+      /* ------------------------------------------------------ bubble style
+         Bubble Card's media player: a 56px row in the theme's colours with
+         a round cover, title and artist on two lines and round buttons, the
+         play button filled with the accent. Every colour and radius reads
+         Bubble Card's own variables first, so a Bubble dashboard styles it
+         the same way it styles the rest. */
+      .card.bubble {
+        --mmp-bubble-accent: var(--bubble-accent-color, var(--bubble-default-color, rgb(5, 107, 184)));
+        --mmp-bubble-sub: var(--bubble-sub-button-background-color, var(--bubble-secondary-background-color, var(--card-background-color, var(--ha-card-background, rgba(127, 127, 127, 0.2)))));
+        background: var(--bubble-media-player-main-background-color, var(--bubble-main-background-color, var(--background-color-2, var(--secondary-background-color, #2b2b31))));
+        color: var(--primary-text-color, #fff);
+        box-shadow: var(--bubble-media-player-box-shadow, var(--bubble-box-shadow, none));
+        border: var(--bubble-border, none);
+      }
+      /* Bubble's cover_background: the artwork blurred and half faded. */
+      .card.bubble .bg { opacity: 0.5; }
+      .card.bubble.no-art .bg { background: none; }
+      .card.bubble .scrim { background: none; }
+      .card.bubble .content {
+        flex-direction: row;
+        flex-wrap: wrap;
+        align-items: center;
+        align-content: space-between;
+        padding: 0;
+      }
+      .card.bubble .content > * + * { margin-top: 0; }
+      .card.bubble .spacer,
+      .card.bubble .cover { display: none; }
+      .card.bubble .chips {
+        flex: 0 0 100%;
+        box-sizing: border-box;
+        margin: 0;
+        padding: 8px 8px 0;
+      }
+      .card.bubble .volume { flex: 0 0 100%; box-sizing: border-box; padding: 0 12px 8px; }
+      .card.bubble .icon {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex: 0 0 38px;
+        width: 38px;
+        height: 38px;
+        margin: 9px 4px 9px 9px;
+        border-radius: var(--bubble-media-player-icon-border-radius, var(--bubble-icon-border-radius, var(--bubble-border-radius, 50%)));
+        background-color: var(--bubble-media-player-icon-background-color, var(--bubble-icon-background-color, var(--mmp-bubble-sub)));
+        background-size: cover;
+        background-position: center;
+        overflow: hidden;
+        cursor: pointer;
+      }
+      .card.bubble .icon svg { width: 22px; height: 22px; fill: currentColor; opacity: 0.6; }
+      .card.bubble .icon.has-img svg { display: none; }
+      .card.bubble .info { flex: 1 1 0; min-width: 0; margin: 0 16px 0 4px; }
+      .card.bubble .marquee .text {
+        font-size: 13px;
+        font-weight: 600;
+        letter-spacing: 0;
+        text-shadow: none;
+      }
+      .card.bubble .sub {
+        display: block;
+        margin-top: 2px;
+        font-size: 12px;
+        opacity: 0.7;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .card.bubble .sub:empty { display: none; }
+      .card.bubble .row { flex: 0 0 auto; margin-right: 10px; }
+      .card.bubble .times { text-shadow: none; }
+
+      .card.bubble .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 36px;
+        height: 36px;
+        padding: 0;
+        margin: 0;
+        border-radius: var(--bubble-media-player-buttons-border-radius, var(--bubble-border-radius, 18px));
+        background: var(--bubble-media-player-button-background-color, transparent);
+      }
+      .card.bubble .btn.hidden { display: none; }
+      .card.bubble .btn:not(.hidden) ~ .btn { margin-left: 8px; }
+      .card.bubble .btn:hover { transform: none; }
+      .card.bubble .btn svg { width: 20px; height: 20px; filter: none; }
+      .card.bubble .btn.on { color: var(--mmp-bubble-accent); }
+      .card.bubble .btn-play {
+        background: var(--mmp-bubble-accent);
+        color: var(--bubble-media-player-play-pause-icon-color, var(--bubble-button-active-icon-color, var(--primary-background-color, #fff)));
+      }
+
+      /* Speaker chips as Bubble sub-buttons. */
+      .card.bubble .chip {
+        height: 36px;
+        padding: 0 10px 0 6px;
+        border: 0;
+        border-radius: var(--bubble-sub-button-border-radius, var(--bubble-border-radius, 18px));
+        background: var(--mmp-bubble-sub);
+        color: var(--primary-text-color, #fff);
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+      }
+      .card.bubble .chip + .chip { margin-left: 8px; }
+      .card.bubble .chip.no-label { padding: 0 6px; }
+      .card.bubble .chip.no-art { padding-left: 10px; }
+      .card.bubble .chip-art { width: 24px; height: 24px; }
+      .card.bubble .chip.active { background: var(--mmp-bubble-accent); color: #fff; }
+
+      .card.bubble.compact .content { flex-wrap: nowrap; padding: 0 10px 0 0; }
+      .card.bubble.compact .content > * + * { margin-left: 0; }
+      .card.bubble.compact .chips { flex: 1 1 auto; min-width: 0; padding: 0 8px 0 10px; }
+      .card.bubble.compact .icon { display: none; }
+      .card.bubble.compact.no-chips .icon { display: flex; }
+      .card.bubble.compact .row { margin-right: 0; }
+
+      .card.bubble .browse { background: inherit; }
+      .card.bubble .b-field,
+      .card.bubble .b-filter,
+      .card.bubble .b-close {
+        height: 36px;
+        background: var(--mmp-bubble-sub);
+        border-radius: var(--bubble-sub-button-border-radius, var(--bubble-border-radius, 18px));
+      }
+      .card.bubble .b-close { width: 36px; }
+      .card.bubble .b-field input::placeholder { color: var(--secondary-text-color, rgba(255, 255, 255, 0.5)); }
+      .card.bubble .b-item { border-radius: var(--bubble-border-radius, 18px); }
+      .card.bubble .b-item:hover { background: rgba(127, 127, 127, 0.15); }
+      .card.bubble .b-item:focus-visible { background: rgba(127, 127, 127, 0.15); }
+      .card.bubble .b-art {
+        border-radius: var(--bubble-media-player-icon-border-radius, var(--bubble-icon-border-radius, var(--bubble-border-radius, 50%)));
+        background-color: var(--mmp-bubble-sub);
+      }
 
       @media (prefers-reduced-motion: reduce) {
         .card { transition: none; }
@@ -1892,16 +2117,24 @@ const EDITOR_ADD_SCHEMA = [
 
 const EDITOR_SCHEMA = [
   {
-    name: "card_style",
-    selector: {
-      select: {
-        mode: "dropdown",
-        options: [
-          { value: "theme", label: "Home Assistant theme" },
-          { value: "bubble", label: "Bubble Card" },
-        ],
+    type: "grid",
+    name: "",
+    schema: [
+      { name: "theme", selector: { theme: {} } },
+      {
+        name: "card_style",
+        selector: {
+          select: {
+            mode: "dropdown",
+            options: [
+              { value: "auto", label: "Follow the theme" },
+              { value: "theme", label: "Standard" },
+              { value: "bubble", label: "Bubble Card" },
+            ],
+          },
+        },
       },
-    },
+    ],
   },
   { name: "title_format", selector: { text: {} } },
   {
@@ -2030,7 +2263,8 @@ const EDITOR_SCHEMA = [
 const EDITOR_LABELS = {
   entities: "Speakers",
   add: "Add speaker",
-  card_style: "Style",
+  theme: "Theme",
+  card_style: "Layout",
   title_format: "Text line",
   controls: "Buttons",
   height: "Height (px)",

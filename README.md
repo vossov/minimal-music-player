@@ -67,28 +67,45 @@ The card follows whichever player is playing. Tap a chip to control a specific
 one; that choice sticks until that player stops. Long-press (right click) a
 chip for the more-info dialog.
 
-### Style
+### Theme and layout
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `card_style` | `theme` \| `bubble` | `theme` | `theme` looks like any other card in your Home Assistant theme; `bubble` matches a Bubble Card dashboard. |
+| `theme` | string | – | A Home Assistant theme for this card only, like the `theme` option of the built-in cards. |
+| `card_style` | `auto` \| `theme` \| `bubble` | `auto` | The layout. `auto` uses the Bubble layout when the theme in use is called *Bubble*, otherwise the standard one. |
 
-`theme` takes its corners from `--ha-card-border-radius`, so it lines up with
-the cards around it. `bubble` gives the buttons round filled backgrounds,
-fills the play button with the accent colour and rounds the card off further.
-It reads Bubble Card's own variables when your theme sets them —
-`--bubble-border-radius`, `--bubble-accent-color`,
-`--bubble-media-player-border-radius`,
-`--bubble-media-player-button-background-color`, `--bubble-box-shadow`,
-`--bubble-border` and the like — and falls back to sensible values when it
-does not, so Bubble Card itself does not need to be installed.
+`theme` puts the variables of any installed theme on the card, in its light or
+dark mode as Home Assistant is set. Without it the card follows the dashboard.
+
+**Standard** is the artwork card described above: the cover fills the
+background, white text and icons on top of it.
+
+**Bubble** follows the media player of
+[Bubble Card](https://github.com/Clooos/Bubble-Card): a 56 px pill in the
+theme's colours, a round cover, the title in bold with the artist under it,
+round 36 px buttons with the play button filled in the accent colour, and the
+speaker chips as Bubble sub-buttons on a row above. With the
+[Bubble theme](https://github.com/Clooos/Bubble) selected, `auto` switches to
+it by itself. Colours and corners read Bubble Card's variables first
+(`--bubble-accent-color`, `--bubble-media-player-main-background-color`,
+`--bubble-border-radius`, `--bubble-sub-button-background-color`, …), so a
+Bubble dashboard styles the card like the rest; Bubble Card itself does not
+need to be installed.
+
+The Bubble layout brings its own defaults, as Bubble Card has them: no artwork
+behind the card, no progress bar, buttons `[prev, next, play]`, and a height
+of 56 px (104 px with chips). Set any of `artwork: background`,
+`show_progress`, `controls` or `height` and yours wins; with
+`artwork: background` the cover sits blurred and half faded behind it, like
+Bubble's `cover_background`. `title_format` does not apply: the two lines are
+always title and artist.
 
 ### Layout
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `height` | number | `132` | Card height in pixels. |
-| `radius` | number | *theme* | Corner radius in pixels. Leave it out to follow the style above. |
+| `radius` | number | *theme* | Corner radius in pixels. Leave it out to follow the theme (or Bubble's variables). |
 | `font_size` | number | `15` | Size of the text line. |
 | `control_size` | number | `24` | Icon size. |
 
