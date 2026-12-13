@@ -251,7 +251,7 @@ const DEFAULTS = {
   theme: null, // a Home Assistant theme for this card only
   card_style: "auto", // auto | theme | bubble
   radius: null, // null: follow the theme (or Bubble Card's variables)
-  artwork: "background", // background | none
+  artwork: null, // background | none; unset: background, or none in Bubble
   artwork_fit: "cover", // cover | contain
   artwork_position: "center center",
   blur: 0,
@@ -403,12 +403,27 @@ class MinimalMusicPlayer extends HTMLElement {
     return selected || (h.themes && h.themes.theme) || "";
   }
 
-  /* `auto` picks the Bubble layout when the theme in use is a Bubble theme.
-   * Themes do not declare what they are, so the name is the tell. */
+  /* `auto` picks the Bubble layout when the theme in effect is made for
+   * Bubble Card. That is read from the variables that actually reach the
+   * card, so it works whether the theme is set on the card, the view, the
+   * dashboard or the profile. --bubble-default-color is left out on
+   * purpose: Bubble Card sets it on every page once it is installed. */
   _resolveStyle() {
     const style = this._base.card_style;
     if (style === "bubble" || style === "theme") return style;
-    return /bubble/i.test(this._themeName()) ? "bubble" : "theme";
+    if (/bubble/i.test(this._themeName())) return "bubble";
+    if (!this.isConnected) return this._style || "theme";
+    const css = getComputedStyle(this);
+    const bubbleVars = [
+      "--bubble-main-background-color",
+      "--bubble-accent-color",
+      "--bubble-border-radius",
+      "--bubble-secondary-background-color",
+      "--bubble-media-player-main-background-color",
+    ];
+    return bubbleVars.some((v) => css.getPropertyValue(v).trim())
+      ? "bubble"
+      : "theme";
   }
 
   /* Like the `theme` option of Home Assistant's own cards: the theme's
@@ -442,6 +457,16 @@ class MinimalMusicPlayer extends HTMLElement {
   /* The Bubble layout has defaults of its own -- one row, no artwork
    * behind it, no progress bar, Bubble's buttons -- but anything set in
    * the config still wins. */
+  /* Bubble's row is 56px, plus a row of speaker chips when there are any;
+   * a thumbnail gets a little more room so it is more than an icon. */
+  _bubbleHeight(c) {
+    const chips =
+      c.show_chips === "always" ||
+      (c.show_chips === "auto" && this._entities.length > 1);
+    if (chips) return 104;
+    return c.show_cover ? 72 : 56;
+  }
+
   _effectiveConfig(style) {
     const base = this._base;
     if (style !== "bubble") return base;
@@ -454,8 +479,13 @@ class MinimalMusicPlayer extends HTMLElement {
     if (unset("icon_color")) c.icon_color = "text";
     if (unset("idle_height")) c.idle_height = 56;
     if (unset("blur")) c.blur = 50;
-    if (unset("show_cover")) c.show_cover = false;
     c.autoHeight = unset("height");
+    // The thumbnail fills the card's height on the right, inset like the
+    // round icon it replaces.
+    if (c.show_cover) {
+      const height = c.autoHeight ? this._bubbleHeight(c) : Number(c.height) || 56;
+      c.cover_size = Math.max(32, height - 16);
+    }
     return c;
   }
 
@@ -472,7 +502,18 @@ class MinimalMusicPlayer extends HTMLElement {
       }
       this._resizeObserver.observe(this);
     }
-    if (this._built) this._checkOverflow();
+    if (this._built) {
+      // The theme that reaches the card is only known once it is on the page.
+      if (this._resolveStyle() !== this._style) {
+        this._built = false;
+        if (this._hass) {
+          this._build();
+          this._update();
+        }
+      } else {
+        this._checkOverflow();
+      }
+    }
   }
 
   disconnectedCallback() {
@@ -615,6 +656,7 @@ class MinimalMusicPlayer extends HTMLElement {
     const card = document.createElement("ha-card");
     card.className = this._style === "bubble" ? "card bubble" : "card";
     card.innerHTML = `
+      <div class="surface"></div>
       <div class="bg"></div>
       <div class="scrim"></div>
       <div class="cover"></div>
@@ -1310,8 +1352,7 @@ class MinimalMusicPlayer extends HTMLElement {
     } else if (this._compact) {
       height = `${Number(c.idle_height) || 52}px`;
     } else if (c.autoHeight) {
-      // Bubble: a 56px row, plus a row of speaker chips when there are any.
-      height = this._chipsVisible() ? "104px" : "56px";
+      height = `${this._bubbleHeight(c)}px`;
     }
     if (this._els.card.style.height !== height) {
       this._els.card.style.height = height;
@@ -1957,7 +1998,7 @@ class MinimalMusicPlayer extends HTMLElement {
       .card.compact .controls .btn.btn-browse.hidden { display: none; }
 
       /* Only the Bubble layout uses these. */
-      .icon, .sub { display: none; }
+      .icon, .sub, .surface { display: none; }
 
       /* ------------------------------------------------------ bubble style
          Bubble Card's media player: a 56px row in the theme's colours with
@@ -1973,6 +2014,24 @@ class MinimalMusicPlayer extends HTMLElement {
         box-shadow: var(--bubble-media-player-box-shadow, var(--bubble-box-shadow, none));
         border: var(--bubble-border, none);
       }
+      /* Glass themes (Frosted Glass and the like) publish their blur and
+         tint as variables and leave the card itself transparent; this layer
+         paints them, so the card turns to glass without card-mod. Themes
+         without them get nothing from it. */
+      .card.bubble .surface {
+        display: block;
+        position: absolute;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        left: 0;
+        border-radius: inherit;
+        pointer-events: none;
+        background: var(--ha-card-glass-tint, transparent);
+        box-shadow: var(--ha-card-glass-inset-shadow, none);
+        -webkit-backdrop-filter: var(--ha-card-backdrop-filter, none);
+        backdrop-filter: var(--ha-card-backdrop-filter, none);
+      }
       /* Bubble's cover_background: the artwork blurred and half faded. */
       .card.bubble .bg { opacity: 0.5; }
       .card.bubble.no-art .bg { background: none; }
@@ -1987,6 +2046,27 @@ class MinimalMusicPlayer extends HTMLElement {
       .card.bubble .content > * + * { margin-top: 0; }
       .card.bubble .spacer,
       .card.bubble .cover { display: none; }
+
+      /* Thumbnail: the full height of the card on the right, in place of
+         the round icon. */
+      .card.bubble { --mmp-cover-inset: 8px; }
+      .card.bubble.has-cover .cover {
+        display: block;
+        top: var(--mmp-cover-inset);
+        bottom: auto;
+        border-radius: var(--bubble-media-player-icon-border-radius, var(--bubble-icon-border-radius, var(--mmp-cover-radius)));
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+      }
+      .card.bubble.has-cover .icon { display: none; }
+      /* The standard layout keeps its text clear of the thumbnail with
+         padding; here the whole content box already stops short of it. */
+      .card.bubble .info,
+      .card.bubble .row,
+      .card.bubble .volume { padding-left: 0; padding-right: 0; }
+      .card.bubble.has-cover .info { margin-left: 16px; }
+      .card.bubble.has-cover.cover-right .content { padding-right: calc(var(--mmp-cover) + 2 * var(--mmp-cover-inset)); }
+      .card.bubble.has-cover.cover-left .content { padding-left: calc(var(--mmp-cover) + 2 * var(--mmp-cover-inset)); }
+      .card.bubble.has-cover .chips { margin: 0; }
       .card.bubble .chips {
         flex: 0 0 100%;
         box-sizing: border-box;
@@ -2028,7 +2108,10 @@ class MinimalMusicPlayer extends HTMLElement {
         text-overflow: ellipsis;
       }
       .card.bubble .sub:empty { display: none; }
-      .card.bubble .row { flex: 0 0 auto; margin-right: 10px; }
+      /* The row is Bubble's 56px whatever sits above it, and a lone row is
+         centred in a card made taller for the thumbnail. */
+      .card.bubble .row { flex: 0 0 auto; margin-right: 10px; min-height: 56px; }
+      .card.bubble.no-chips .content { align-content: center; }
       .card.bubble .times { text-shadow: none; }
 
       .card.bubble .btn {
@@ -2075,6 +2158,9 @@ class MinimalMusicPlayer extends HTMLElement {
       .card.bubble.compact .icon { display: none; }
       .card.bubble.compact.no-chips .icon { display: flex; }
       .card.bubble.compact .row { margin-right: 0; }
+      .card.bubble.compact.has-cover.cover-right .content,
+      .card.bubble.compact.has-cover.cover-left .content { padding: 0 10px 0 0; }
+      .card.bubble.compact.has-cover .cover { display: none; }
 
       .card.bubble .browse { background: inherit; }
       .card.bubble .b-field,
@@ -2249,6 +2335,18 @@ const EDITOR_SCHEMA = [
         name: "browse_height",
         selector: { number: { min: 160, max: 600, mode: "box" } },
       },
+      {
+        name: "artwork",
+        selector: {
+          select: {
+            mode: "dropdown",
+            options: [
+              { value: "background", label: "Background" },
+              { value: "none", label: "None" },
+            ],
+          },
+        },
+      },
       { name: "artwork_position", selector: { text: {} } },
       { name: "accent", selector: { text: {} } },
       { name: "icon_color", selector: { text: {} } },
@@ -2293,6 +2391,7 @@ const EDITOR_LABELS = {
   stop_behavior: "Stop button",
   browse: "Pick music button",
   browse_height: "Picker height (px)",
+  artwork: "Artwork behind the card",
   artwork_position: "Artwork position",
   accent: "Accent colour",
   icon_color: "Icon colour",

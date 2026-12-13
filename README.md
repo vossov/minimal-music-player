@@ -72,10 +72,27 @@ chip for the more-info dialog.
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `theme` | string | – | A Home Assistant theme for this card only, like the `theme` option of the built-in cards. |
-| `card_style` | `auto` \| `theme` \| `bubble` | `auto` | The layout. `auto` uses the Bubble layout when the theme in use is called *Bubble*, otherwise the standard one. |
+| `card_style` | `auto` \| `theme` \| `bubble` | `auto` | The layout. `auto` picks it from the theme in effect. |
 
-`theme` puts the variables of any installed theme on the card, in its light or
-dark mode as Home Assistant is set. Without it the card follows the dashboard.
+Nothing needs setting: the card follows whatever theme reaches it — from the
+profile, the dashboard, the view or the `theme` option. `theme` is only for
+giving this one card a different theme than its dashboard; it puts that
+theme's variables on the card, in its light or dark mode as Home Assistant is
+set.
+
+`auto` switches to the Bubble layout when the theme in effect is made for
+Bubble Card: when it sets Bubble Card's variables (`--bubble-main-background-color`,
+`--bubble-accent-color`, `--bubble-border-radius`, …), as
+[Frosted Glass](https://github.com/wessamlauf/homeassistant-frosted-glass-themes)
+does, or when its name contains *Bubble*, as
+[Clooos' Bubble theme](https://github.com/Clooos/Bubble) does (it sets none of
+them). Otherwise the standard layout. Set `card_style` to override it.
+
+**Glass themes.** Themes like Frosted Glass make cards transparent and publish
+their frost as variables: `--ha-card-backdrop-filter`, `--ha-card-glass-tint`
+and `--ha-card-glass-inset-shadow`. In the Bubble layout the card paints that
+layer itself, so it turns to glass like the cards around it, without
+card-mod. Themes that do not set them are unaffected.
 
 **Standard** is the artwork card described above: the cover fills the
 background, white text and icons on top of it.
@@ -97,7 +114,10 @@ behind the card, no progress bar, buttons `[prev, next, play]`, and a height
 of 56 px (104 px with chips). Set any of `artwork: background`,
 `show_progress`, `controls` or `height` and yours wins; with
 `artwork: background` the cover sits blurred and half faded behind it, like
-Bubble's `cover_background`. `title_format` does not apply: the two lines are
+Bubble's `cover_background`. `show_cover: true` puts a sharp thumbnail on the
+right, as tall as the card, in place of the round cover on the left (the card
+grows to 72 px without chips). Both are in the GUI editor too.
+`title_format` does not apply: the two lines are
 always title and artist.
 
 ### Layout
