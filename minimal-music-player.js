@@ -282,6 +282,7 @@ const DEFAULTS = {
   idle_height: 52,
   stop_behavior: "stop", // stop | turn_off
   live_controls: true, // radio: play becomes stop, prev/next/stop hidden
+  bubble_buttons: "auto", // auto | inline | bottom
   browse: "auto", // auto (when idle) | always | never
   browse_height: 260,
   favorite_entity: null,
@@ -457,14 +458,25 @@ class MinimalMusicPlayer extends HTMLElement {
   /* The Bubble layout has defaults of its own -- one row, no artwork
    * behind it, no progress bar, Bubble's buttons -- but anything set in
    * the config still wins. */
-  /* Bubble's row is 56px, plus a row of speaker chips when there are any;
-   * a thumbnail gets a little more room so it is more than an icon. */
+  /* More than three buttons do not fit beside the title in a 56px row, so
+   * they move to a row of their own at the bottom, full width, like Bubble
+   * Card's main_buttons_position: bottom. */
+  _bubbleBottom(c) {
+    if (c.bubble_buttons === "bottom") return true;
+    if (c.bubble_buttons === "inline") return false;
+    return c.controls.length > 3;
+  }
+
+  /* What the Bubble layout needs: a 44px chip row when there are chips,
+   * Bubble's 56px row (or a 44px title row over a 46px button row), and a
+   * little more room for a thumbnail so it is more than an icon. */
   _bubbleHeight(c) {
     const chips =
       c.show_chips === "always" ||
       (c.show_chips === "auto" && this._entities.length > 1);
-    if (chips) return 104;
-    return c.show_cover ? 72 : 56;
+    let height = (chips ? 44 : 0) + (this._bubbleBottom(c) ? 90 : 56);
+    if (!chips && c.show_cover) height = Math.max(height, 72);
+    return height;
   }
 
   _effectiveConfig(style) {
@@ -479,13 +491,16 @@ class MinimalMusicPlayer extends HTMLElement {
     if (unset("icon_color")) c.icon_color = "text";
     if (unset("idle_height")) c.idle_height = 56;
     if (unset("blur")) c.blur = 50;
-    c.autoHeight = unset("height");
+    // A height from the config is a minimum here: the rows have fixed
+    // sizes, and a card cut shorter would lose its buttons.
+    const needed = this._bubbleHeight(c);
+    c.bubbleHeight = unset("height")
+      ? needed
+      : Math.max(needed, Number(c.height) || 0);
+    c.bubbleBottom = this._bubbleBottom(c);
     // The thumbnail fills the card's height on the right, inset like the
     // round icon it replaces.
-    if (c.show_cover) {
-      const height = c.autoHeight ? this._bubbleHeight(c) : Number(c.height) || 56;
-      c.cover_size = Math.max(32, height - 16);
-    }
+    if (c.show_cover) c.cover_size = Math.max(32, c.bubbleHeight - 16);
     return c;
   }
 
@@ -655,6 +670,7 @@ class MinimalMusicPlayer extends HTMLElement {
 
     const card = document.createElement("ha-card");
     card.className = this._style === "bubble" ? "card bubble" : "card";
+    if (c.bubbleBottom) card.classList.add("bubble-bottom");
     card.innerHTML = `
       <div class="surface"></div>
       <div class="bg"></div>
@@ -716,6 +732,12 @@ class MinimalMusicPlayer extends HTMLElement {
       const vertical = tokens.includes("top") ? "top" : "bottom";
       const horizontal = tokens.includes("left") ? "left" : "right";
       card.classList.add("has-cover", `cover-${vertical}`, `cover-${horizontal}`);
+      // A thumbnail taller than the room under the chip row reaches up into
+      // it, so the chips have to stop short of it as well.
+      const chipRow = 44;
+      if (c.cover_size > c.height - COVER_INSET - chipRow) {
+        card.classList.add("cover-tall");
+      }
     }
 
     this._buildChips();
@@ -1351,8 +1373,8 @@ class MinimalMusicPlayer extends HTMLElement {
       height = `${Math.max(c.height, Number(c.browse_height) || 0)}px`;
     } else if (this._compact) {
       height = `${Number(c.idle_height) || 52}px`;
-    } else if (c.autoHeight) {
-      height = `${this._bubbleHeight(c)}px`;
+    } else if (c.bubbleHeight) {
+      height = `${c.bubbleHeight}px`;
     }
     if (this._els.card.style.height !== height) {
       this._els.card.style.height = height;
@@ -1632,8 +1654,10 @@ class MinimalMusicPlayer extends HTMLElement {
       .cover-bottom.cover-left .volume { padding-left: var(--mmp-cover-space); }
       /* The chip row scrolls, so it needs a smaller box -- padding would let
          chips slide underneath the thumbnail. */
-      .cover-top.cover-right .chips { margin-right: var(--mmp-cover-space); }
-      .cover-top.cover-left .chips { margin-left: var(--mmp-cover-space); }
+      .cover-top.cover-right .chips,
+      .cover-tall.cover-right .chips { margin-right: var(--mmp-cover-space); }
+      .cover-top.cover-left .chips,
+      .cover-tall.cover-left .chips { margin-left: var(--mmp-cover-space); }
 
       .content {
         position: relative;
@@ -2036,13 +2060,25 @@ class MinimalMusicPlayer extends HTMLElement {
       .card.bubble .bg { opacity: 0.5; }
       .card.bubble.no-art .bg { background: none; }
       .card.bubble .scrim { background: none; }
+      /* A grid, not a wrapping row: the chips get a line of their own and
+         cover, text and buttons always share the next one. When room runs
+         out the title gives way, never the buttons. */
       .card.bubble .content {
-        flex-direction: row;
-        flex-wrap: wrap;
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        grid-template-rows: auto minmax(56px, 1fr) auto;
+        grid-template-areas:
+          "chips chips chips"
+          "icon info row"
+          "volume volume volume";
         align-items: center;
-        align-content: space-between;
         padding: 0;
       }
+      .card.bubble .chips { grid-area: chips; }
+      .card.bubble .icon { grid-area: icon; }
+      .card.bubble .info { grid-area: info; }
+      .card.bubble .row { grid-area: row; }
+      .card.bubble .volume { grid-area: volume; }
       .card.bubble .content > * + * { margin-top: 0; }
       .card.bubble .spacer,
       .card.bubble .cover { display: none; }
@@ -2111,7 +2147,26 @@ class MinimalMusicPlayer extends HTMLElement {
       /* The row is Bubble's 56px whatever sits above it, and a lone row is
          centred in a card made taller for the thumbnail. */
       .card.bubble .row { flex: 0 0 auto; margin-right: 10px; min-height: 56px; }
-      .card.bubble.no-chips .content { align-content: center; }
+
+      /* Buttons on a row of their own, full width with a surface each. */
+      .card.bubble.bubble-bottom .content {
+        grid-template-columns: auto minmax(0, 1fr);
+        grid-template-rows: auto minmax(44px, 1fr) auto auto;
+        grid-template-areas:
+          "chips chips"
+          "icon info"
+          "row row"
+          "volume volume";
+      }
+      .card.bubble.bubble-bottom .icon { margin-top: 3px; margin-bottom: 3px; }
+      .card.bubble.bubble-bottom .row { min-height: 0; margin: 0 8px 10px; }
+      .card.bubble.bubble-bottom .controls { flex: 1 1 auto; }
+      .card.bubble.bubble-bottom .btn {
+        flex: 1 1 0;
+        width: auto;
+        background: var(--bubble-main-buttons-background-color, var(--mmp-bubble-sub));
+      }
+      .card.bubble.bubble-bottom .btn-play { background: var(--mmp-bubble-accent); }
       .card.bubble .times { text-shadow: none; }
 
       .card.bubble .btn {
@@ -2152,7 +2207,7 @@ class MinimalMusicPlayer extends HTMLElement {
       .card.bubble .chip-art { width: 24px; height: 24px; }
       .card.bubble .chip.active { background: var(--mmp-bubble-accent); color: #fff; }
 
-      .card.bubble.compact .content { flex-wrap: nowrap; padding: 0 10px 0 0; }
+      .card.bubble.compact .content { display: flex; flex-wrap: nowrap; padding: 0 10px 0 0; }
       .card.bubble.compact .content > * + * { margin-left: 0; }
       .card.bubble.compact .chips { flex: 1 1 auto; min-width: 0; padding: 0 8px 0 10px; }
       .card.bubble.compact .icon { display: none; }
@@ -2326,6 +2381,12 @@ const EDITOR_SCHEMA = [
         },
       },
       {
+        name: "bubble_buttons",
+        selector: {
+          select: { mode: "dropdown", options: ["auto", "inline", "bottom"] },
+        },
+      },
+      {
         name: "browse",
         selector: {
           select: { mode: "dropdown", options: ["auto", "always", "never"] },
@@ -2390,6 +2451,7 @@ const EDITOR_LABELS = {
   idle: "When idle",
   stop_behavior: "Stop button",
   browse: "Pick music button",
+  bubble_buttons: "Bubble: buttons",
   browse_height: "Picker height (px)",
   artwork: "Artwork behind the card",
   artwork_position: "Artwork position",

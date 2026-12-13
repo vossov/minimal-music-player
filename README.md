@@ -117,6 +117,12 @@ of 56 px (104 px with chips). Set any of `artwork: background`,
 Bubble's `cover_background`. `show_cover: true` puts a sharp thumbnail on the
 right, as tall as the card, in place of the round cover on the left (the card
 grows to 72 px without chips). Both are in the GUI editor too.
+With more than three buttons there is no room left for the title, so the
+buttons move to a row of their own at the bottom, full width, as Bubble
+Card's `main_buttons_position: bottom` does. `bubble_buttons: inline` or
+`bottom` forces either. In this layout `height` is a minimum: the rows have
+fixed sizes, and the card grows rather than cut off its buttons.
+
 `title_format` does not apply: the two lines are
 always title and artist.
 
