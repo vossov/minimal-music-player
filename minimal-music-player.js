@@ -1682,9 +1682,10 @@ class MinimalMusicPlayer extends HTMLElement {
         padding: 10px 12px 8px;
         box-sizing: border-box;
         background: rgba(12, 12, 16, 0.72);
-        -webkit-backdrop-filter: blur(14px);
-        backdrop-filter: blur(14px);
       }
+      /* Blur the artwork itself rather than using backdrop-filter, which
+         smears the hidden layers into streaks in Chrome. */
+      .card.browsing .bg { filter: blur(20px); }
       .card.browsing .browse { display: flex; }
       .card.browsing .content,
       .card.browsing .progress,
@@ -1740,6 +1741,9 @@ class MinimalMusicPlayer extends HTMLElement {
         margin: 8px -6px 0;
         overflow-y: auto;
         scrollbar-width: none;
+        /* Hint that the list goes on below the edge. */
+        -webkit-mask-image: linear-gradient(to bottom, #000 85%, transparent 100%);
+        mask-image: linear-gradient(to bottom, #000 85%, transparent 100%);
       }
       .b-list::-webkit-scrollbar { display: none; }
       .b-empty { padding: 10px 6px; font-size: 13px; opacity: 0.6; }
