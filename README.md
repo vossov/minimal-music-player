@@ -80,7 +80,7 @@ giving this one card a different theme than its dashboard; it puts that
 theme's variables on the card, in its light or dark mode as Home Assistant is
 set.
 
-`auto` switches to the Bubble layout when the theme in effect is made for
+`auto` switches to the Bubble style when the theme in effect is made for
 Bubble Card: when it sets Bubble Card's variables (`--bubble-main-background-color`,
 `--bubble-accent-color`, `--bubble-border-radius`, …), as
 [Frosted Glass](https://github.com/wessamlauf/homeassistant-frosted-glass-themes)
@@ -90,41 +90,29 @@ them). Otherwise the standard layout. Set `card_style` to override it.
 
 **Glass themes.** Themes like Frosted Glass make cards transparent and publish
 their frost as variables: `--ha-card-backdrop-filter`, `--ha-card-glass-tint`
-and `--ha-card-glass-inset-shadow`. In the Bubble layout the card paints that
+and `--ha-card-glass-inset-shadow`. In the Bubble style the card paints that
 layer itself, so it turns to glass like the cards around it, without
 card-mod. Themes that do not set them are unaffected.
 
 **Standard** is the artwork card described above: the cover fills the
 background, white text and icons on top of it.
 
-**Bubble** follows the media player of
-[Bubble Card](https://github.com/Clooos/Bubble-Card): a 56 px pill in the
-theme's colours, a round cover, the title in bold with the artist under it,
-round 36 px buttons with the play button filled in the accent colour, and the
-speaker chips as Bubble sub-buttons on a row above. With the
+**Bubble** keeps the same compact layout and dresses it in
+[Bubble Card](https://github.com/Clooos/Bubble-Card)'s colours: the theme's
+surface instead of a dark card, the theme's text colour for the line and the
+icons, the speaker chips as Bubble sub-buttons and Bubble's accent for the
+active chip, the heart and the progress bar. With the
 [Bubble theme](https://github.com/Clooos/Bubble) selected, `auto` switches to
 it by itself. Colours and corners read Bubble Card's variables first
-(`--bubble-accent-color`, `--bubble-media-player-main-background-color`,
+(`--bubble-accent-color`, `--bubble-main-background-color`,
 `--bubble-border-radius`, `--bubble-sub-button-background-color`, …), so a
 Bubble dashboard styles the card like the rest; Bubble Card itself does not
 need to be installed.
 
-The Bubble layout brings its own defaults, as Bubble Card has them: no artwork
-behind the card, no progress bar, buttons `[prev, next, play]`, and a height
-of 56 px (104 px with chips). Set any of `artwork: background`,
-`show_progress`, `controls` or `height` and yours wins; with
-`artwork: background` the cover sits blurred and half faded behind it, like
-Bubble's `cover_background`. `show_cover: true` puts a sharp thumbnail on the
-right, as tall as the card, in place of the round cover on the left (the card
-grows to 72 px without chips). Both are in the GUI editor too.
-With more than three buttons there is no room left for the title, so the
-buttons move to a row of their own at the bottom, full width, as Bubble
-Card's `main_buttons_position: bottom` does. `bubble_buttons: inline` or
-`bottom` forces either. In this layout `height` is a minimum: the rows have
-fixed sizes, and the card grows rather than cut off its buttons.
-
-`title_format` does not apply: the two lines are
-always title and artist.
+As in Bubble Card there is no artwork behind the card unless you ask for it:
+`artwork: background` puts the cover behind it blurred and half faded, like
+Bubble's `cover_background`, and `show_cover: true` adds the sharp thumbnail
+as in the standard look.
 
 ### Layout
 

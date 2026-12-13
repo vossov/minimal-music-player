@@ -8,7 +8,7 @@
  * as a module resource.
  */
 
-const CARD_VERSION = "1.6.0";
+const CARD_VERSION = "1.6.1";
 
 /* ------------------------------------------------------------------ icons */
 
@@ -282,7 +282,6 @@ const DEFAULTS = {
   idle_height: 52,
   stop_behavior: "stop", // stop | turn_off
   live_controls: true, // radio: play becomes stop, prev/next/stop hidden
-  bubble_buttons: "auto", // auto | inline | bottom
   browse: "auto", // auto (when idle) | always | never
   browse_height: 260,
   favorite_entity: null,
@@ -455,30 +454,8 @@ class MinimalMusicPlayer extends HTMLElement {
     }
   }
 
-  /* The Bubble layout has defaults of its own -- one row, no artwork
-   * behind it, no progress bar, Bubble's buttons -- but anything set in
-   * the config still wins. */
-  /* More than three buttons do not fit beside the title in a 56px row, so
-   * they move to a row of their own at the bottom, full width, like Bubble
-   * Card's main_buttons_position: bottom. */
-  _bubbleBottom(c) {
-    if (c.bubble_buttons === "bottom") return true;
-    if (c.bubble_buttons === "inline") return false;
-    return c.controls.length > 3;
-  }
-
-  /* What the Bubble layout needs: a 44px chip row when there are chips,
-   * Bubble's 56px row (or a 44px title row over a 46px button row), and a
-   * little more room for a thumbnail so it is more than an icon. */
-  _bubbleHeight(c) {
-    const chips =
-      c.show_chips === "always" ||
-      (c.show_chips === "auto" && this._entities.length > 1);
-    let height = (chips ? 44 : 0) + (this._bubbleBottom(c) ? 90 : 56);
-    if (!chips && c.show_cover) height = Math.max(height, 72);
-    return height;
-  }
-
+  /* Bubble Card shows no artwork behind the card unless asked, and its text
+   * and icons are the theme's; anything set in the config still wins. */
   _effectiveConfig(style) {
     const base = this._base;
     if (style !== "bubble") return base;
@@ -486,21 +463,8 @@ class MinimalMusicPlayer extends HTMLElement {
     const c = { ...base };
     const unset = (key) => raw[key] === undefined;
     if (unset("artwork")) c.artwork = "none";
-    if (unset("show_progress")) c.show_progress = false;
-    if (unset("controls")) c.controls = ["prev", "next", "play"];
     if (unset("icon_color")) c.icon_color = "text";
-    if (unset("idle_height")) c.idle_height = 56;
     if (unset("blur")) c.blur = 50;
-    // A height from the config is a minimum here: the rows have fixed
-    // sizes, and a card cut shorter would lose its buttons.
-    const needed = this._bubbleHeight(c);
-    c.bubbleHeight = unset("height")
-      ? needed
-      : Math.max(needed, Number(c.height) || 0);
-    c.bubbleBottom = this._bubbleBottom(c);
-    // The thumbnail fills the card's height on the right, inset like the
-    // round icon it replaces.
-    if (c.show_cover) c.cover_size = Math.max(32, c.bubbleHeight - 16);
     return c;
   }
 
@@ -670,7 +634,6 @@ class MinimalMusicPlayer extends HTMLElement {
 
     const card = document.createElement("ha-card");
     card.className = this._style === "bubble" ? "card bubble" : "card";
-    if (c.bubbleBottom) card.classList.add("bubble-bottom");
     card.innerHTML = `
       <div class="surface"></div>
       <div class="bg"></div>
@@ -679,8 +642,7 @@ class MinimalMusicPlayer extends HTMLElement {
       <div class="content">
         <div class="chips"></div>
         <div class="spacer"></div>
-        <div class="icon"></div>
-        <div class="info"><div class="marquee"><span class="text"></span></div><div class="sub"></div></div>
+        <div class="info"><div class="marquee"><span class="text"></span></div></div>
         <div class="row">
           <div class="controls"></div>
           <div class="times"></div>
@@ -712,8 +674,6 @@ class MinimalMusicPlayer extends HTMLElement {
       info: card.querySelector(".info"),
       marquee: card.querySelector(".marquee"),
       text: card.querySelector(".text"),
-      sub: card.querySelector(".sub"),
-      icon: card.querySelector(".icon"),
       controls: card.querySelector(".controls"),
       times: card.querySelector(".times"),
       volume: card.querySelector(".volume"),
@@ -743,11 +703,6 @@ class MinimalMusicPlayer extends HTMLElement {
     this._buildChips();
     this._buildControls();
     this._buildBrowse();
-
-    this._els.icon.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      this._handleAction(c.tap_action);
-    });
 
     // Card-level tap / hold on the artwork itself.
     const surface = card.querySelector(".scrim");
@@ -899,15 +854,6 @@ class MinimalMusicPlayer extends HTMLElement {
       this._els.card.classList.toggle("no-art", !url);
     }
 
-    if (this._style === "bubble") {
-      const icon = this._els.icon;
-      if (icon.style.backgroundImage !== next) icon.style.backgroundImage = next;
-      icon.classList.toggle("has-img", !!url);
-      if (!url && !icon.innerHTML) {
-        icon.innerHTML = `<svg viewBox="0 0 24 24"><path d="${ICONS.speaker}"/></svg>`;
-      }
-    }
-
     if (this._config.show_cover) {
       if (this._els.cover.style.backgroundImage !== next) {
         this._els.cover.style.backgroundImage = next;
@@ -930,18 +876,8 @@ class MinimalMusicPlayer extends HTMLElement {
       state: stateName(stateObj) || "",
     };
 
-    let text;
-    let sub = "";
-    if (this._style === "bubble") {
-      // Bubble's two lines: the title in bold, the artist under it.
-      const playingSomething = !idle && values.title;
-      text = playingSomething ? values.title : values.name;
-      sub = playingSomething ? values.artist || values.album || values.name : "";
-    } else {
-      const template = idle || !values.title ? c.idle_format : c.title_format;
-      text = renderTemplate(template, values) || values.name;
-    }
-    if (this._els.sub.textContent !== sub) this._els.sub.textContent = sub;
+    const template = idle || !values.title ? c.idle_format : c.title_format;
+    const text = renderTemplate(template, values) || values.name;
 
     if (this._els.text.textContent !== text) {
       this._els.text.textContent = text;
@@ -1373,8 +1309,6 @@ class MinimalMusicPlayer extends HTMLElement {
       height = `${Math.max(c.height, Number(c.browse_height) || 0)}px`;
     } else if (this._compact) {
       height = `${Number(c.idle_height) || 52}px`;
-    } else if (c.bubbleHeight) {
-      height = `${c.bubbleHeight}px`;
     }
     if (this._els.card.style.height !== height) {
       this._els.card.style.height = height;
@@ -1556,7 +1490,7 @@ class MinimalMusicPlayer extends HTMLElement {
       return `${Number(r)}px`;
     }
     return this._style === "bubble"
-      ? "var(--bubble-media-player-border-radius, var(--bubble-border-radius, 28px))"
+      ? "var(--bubble-media-player-border-radius, var(--bubble-border-radius, 18px))"
       : "var(--ha-card-border-radius, 12px)";
   }
 
@@ -2021,15 +1955,15 @@ class MinimalMusicPlayer extends HTMLElement {
       .card.compact .controls .btn.btn-browse { display: inline-flex; margin-left: 0; }
       .card.compact .controls .btn.btn-browse.hidden { display: none; }
 
-      /* Only the Bubble layout uses these. */
-      .icon, .sub, .surface { display: none; }
+      /* Only the Bubble style paints this. */
+      .surface { display: none; }
 
       /* ------------------------------------------------------ bubble style
-         Bubble Card's media player: a 56px row in the theme's colours with
-         a round cover, title and artist on two lines and round buttons, the
-         play button filled with the accent. Every colour and radius reads
-         Bubble Card's own variables first, so a Bubble dashboard styles it
-         the same way it styles the rest. */
+         The same compact layout, dressed in Bubble Card's colours: the
+         theme's surface instead of a dark card, the theme's text colour,
+         chips as sub-buttons and the accent from Bubble's variables. Every
+         colour and radius reads Bubble Card's own variables first, so a
+         Bubble dashboard styles it the same way it styles the rest. */
       .card.bubble {
         --mmp-bubble-accent: var(--bubble-accent-color, var(--bubble-default-color, rgb(5, 107, 184)));
         --mmp-bubble-sub: var(--bubble-sub-button-background-color, var(--bubble-secondary-background-color, var(--card-background-color, var(--ha-card-background, rgba(127, 127, 127, 0.2)))));
@@ -2056,182 +1990,44 @@ class MinimalMusicPlayer extends HTMLElement {
         -webkit-backdrop-filter: var(--ha-card-backdrop-filter, none);
         backdrop-filter: var(--ha-card-backdrop-filter, none);
       }
-      /* Bubble's cover_background: the artwork blurred and half faded. */
+      /* Bubble's cover_background: the artwork blurred and half faded, and
+         no dark scrim -- the text is the theme's, not white on a photo. */
       .card.bubble .bg { opacity: 0.5; }
       .card.bubble.no-art .bg { background: none; }
       .card.bubble .scrim { background: none; }
-      /* A grid, not a wrapping row: the chips get a line of their own and
-         cover, text and buttons always share the next one. When room runs
-         out the title gives way, never the buttons. */
-      .card.bubble .content {
-        display: grid;
-        grid-template-columns: auto minmax(0, 1fr) auto;
-        grid-template-rows: auto minmax(56px, 1fr) auto;
-        grid-template-areas:
-          "chips chips chips"
-          "icon info row"
-          "volume volume volume";
-        align-items: center;
-        padding: 0;
-      }
-      .card.bubble .chips { grid-area: chips; }
-      .card.bubble .icon { grid-area: icon; }
-      .card.bubble .info { grid-area: info; }
-      .card.bubble .row { grid-area: row; }
-      .card.bubble .volume { grid-area: volume; }
-      .card.bubble .content > * + * { margin-top: 0; }
-      .card.bubble .spacer,
-      .card.bubble .cover { display: none; }
-
-      /* Thumbnail: the full height of the card on the right, in place of
-         the round icon. */
-      .card.bubble { --mmp-cover-inset: 8px; }
-      .card.bubble.has-cover .cover {
-        display: block;
-        top: var(--mmp-cover-inset);
-        bottom: auto;
+      .card.bubble .marquee .text,
+      .card.bubble .times { text-shadow: none; }
+      .card.bubble .btn svg { filter: none; }
+      .card.bubble .btn.on { color: var(--mmp-bubble-accent); }
+      .card.bubble .cover {
         border-radius: var(--bubble-media-player-icon-border-radius, var(--bubble-icon-border-radius, var(--mmp-cover-radius)));
         box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
       }
-      .card.bubble.has-cover .icon { display: none; }
-      /* The standard layout keeps its text clear of the thumbnail with
-         padding; here the whole content box already stops short of it. */
-      .card.bubble .info,
-      .card.bubble .row,
-      .card.bubble .volume { padding-left: 0; padding-right: 0; }
-      .card.bubble.has-cover .info { margin-left: 16px; }
-      .card.bubble.has-cover.cover-right .content { padding-right: calc(var(--mmp-cover) + 2 * var(--mmp-cover-inset)); }
-      .card.bubble.has-cover.cover-left .content { padding-left: calc(var(--mmp-cover) + 2 * var(--mmp-cover-inset)); }
-      .card.bubble.has-cover .chips { margin: 0; }
-      .card.bubble .chips {
-        flex: 0 0 100%;
-        box-sizing: border-box;
-        margin: 0;
-        padding: 8px 8px 0;
-      }
-      .card.bubble .volume { flex: 0 0 100%; box-sizing: border-box; padding: 0 12px 8px; }
-      .card.bubble .icon {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        flex: 0 0 38px;
-        width: 38px;
-        height: 38px;
-        margin: 9px 4px 9px 9px;
-        border-radius: var(--bubble-media-player-icon-border-radius, var(--bubble-icon-border-radius, var(--bubble-border-radius, 50%)));
-        background-color: var(--bubble-media-player-icon-background-color, var(--bubble-icon-background-color, var(--mmp-bubble-sub)));
-        background-size: cover;
-        background-position: center;
-        overflow: hidden;
-        cursor: pointer;
-      }
-      .card.bubble .icon svg { width: 22px; height: 22px; fill: currentColor; opacity: 0.6; }
-      .card.bubble .icon.has-img svg { display: none; }
-      .card.bubble .info { flex: 1 1 0; min-width: 0; margin: 0 16px 0 4px; }
-      .card.bubble .marquee .text {
-        font-size: 13px;
-        font-weight: 600;
-        letter-spacing: 0;
-        text-shadow: none;
-      }
-      .card.bubble .sub {
-        display: block;
-        margin-top: 2px;
-        font-size: 12px;
-        opacity: 0.7;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-      .card.bubble .sub:empty { display: none; }
-      /* The row is Bubble's 56px whatever sits above it, and a lone row is
-         centred in a card made taller for the thumbnail. */
-      .card.bubble .row { flex: 0 0 auto; margin-right: 10px; min-height: 56px; }
+      .card.bubble .fill { background: var(--mmp-bubble-accent); }
 
-      /* Buttons on a row of their own, full width with a surface each. */
-      .card.bubble.bubble-bottom .content {
-        grid-template-columns: auto minmax(0, 1fr);
-        grid-template-rows: auto minmax(44px, 1fr) auto auto;
-        grid-template-areas:
-          "chips chips"
-          "icon info"
-          "row row"
-          "volume volume";
-      }
-      .card.bubble.bubble-bottom .icon { margin-top: 3px; margin-bottom: 3px; }
-      .card.bubble.bubble-bottom .row { min-height: 0; margin: 0 8px 10px; }
-      .card.bubble.bubble-bottom .controls { flex: 1 1 auto; }
-      .card.bubble.bubble-bottom .btn {
-        flex: 1 1 0;
-        width: auto;
-        background: var(--bubble-main-buttons-background-color, var(--mmp-bubble-sub));
-      }
-      .card.bubble.bubble-bottom .btn-play { background: var(--mmp-bubble-accent); }
-      .card.bubble .times { text-shadow: none; }
-
-      .card.bubble .btn {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        width: 36px;
-        height: 36px;
-        padding: 0;
-        margin: 0;
-        border-radius: var(--bubble-media-player-buttons-border-radius, var(--bubble-border-radius, 18px));
-        background: var(--bubble-media-player-button-background-color, transparent);
-      }
-      .card.bubble .btn.hidden { display: none; }
-      .card.bubble .btn:not(.hidden) ~ .btn { margin-left: 8px; }
-      .card.bubble .btn:hover { transform: none; }
-      .card.bubble .btn svg { width: 20px; height: 20px; filter: none; }
-      .card.bubble .btn.on { color: var(--mmp-bubble-accent); }
-      .card.bubble .btn-play {
-        background: var(--mmp-bubble-accent);
-        color: var(--bubble-media-player-play-pause-icon-color, var(--bubble-button-active-icon-color, var(--primary-background-color, #fff)));
-      }
-
-      /* Speaker chips as Bubble sub-buttons. */
       .card.bubble .chip {
-        height: 36px;
-        padding: 0 10px 0 6px;
-        border: 0;
-        border-radius: var(--bubble-sub-button-border-radius, var(--bubble-border-radius, 18px));
+        border-color: transparent;
+        border-radius: var(--bubble-sub-button-border-radius, var(--bubble-border-radius, 999px));
         background: var(--mmp-bubble-sub);
         color: var(--primary-text-color, #fff);
         -webkit-backdrop-filter: none;
         backdrop-filter: none;
       }
-      .card.bubble .chip + .chip { margin-left: 8px; }
-      .card.bubble .chip.no-label { padding: 0 6px; }
-      .card.bubble .chip.no-art { padding-left: 10px; }
-      .card.bubble .chip-art { width: 24px; height: 24px; }
       .card.bubble .chip.active { background: var(--mmp-bubble-accent); color: #fff; }
-
-      .card.bubble.compact .content { display: flex; flex-wrap: nowrap; padding: 0 10px 0 0; }
-      .card.bubble.compact .content > * + * { margin-left: 0; }
-      .card.bubble.compact .chips { flex: 1 1 auto; min-width: 0; padding: 0 8px 0 10px; }
-      .card.bubble.compact .icon { display: none; }
-      .card.bubble.compact.no-chips .icon { display: flex; }
-      .card.bubble.compact .row { margin-right: 0; }
-      .card.bubble.compact.has-cover.cover-right .content,
-      .card.bubble.compact.has-cover.cover-left .content { padding: 0 10px 0 0; }
-      .card.bubble.compact.has-cover .cover { display: none; }
 
       .card.bubble .browse { background: inherit; }
       .card.bubble .b-field,
       .card.bubble .b-filter,
       .card.bubble .b-close {
-        height: 36px;
         background: var(--mmp-bubble-sub);
-        border-radius: var(--bubble-sub-button-border-radius, var(--bubble-border-radius, 18px));
+        border-radius: var(--bubble-sub-button-border-radius, var(--bubble-border-radius, 999px));
       }
-      .card.bubble .b-close { width: 36px; }
       .card.bubble .b-field input::placeholder { color: var(--secondary-text-color, rgba(255, 255, 255, 0.5)); }
-      .card.bubble .b-item { border-radius: var(--bubble-border-radius, 18px); }
+      .card.bubble .b-item { border-radius: var(--bubble-border-radius, 12px); }
       .card.bubble .b-item:hover { background: rgba(127, 127, 127, 0.15); }
       .card.bubble .b-item:focus-visible { background: rgba(127, 127, 127, 0.15); }
       .card.bubble .b-art {
-        border-radius: var(--bubble-media-player-icon-border-radius, var(--bubble-icon-border-radius, var(--bubble-border-radius, 50%)));
+        border-radius: var(--bubble-icon-border-radius, 6px);
         background-color: var(--mmp-bubble-sub);
       }
 
@@ -2381,12 +2177,6 @@ const EDITOR_SCHEMA = [
         },
       },
       {
-        name: "bubble_buttons",
-        selector: {
-          select: { mode: "dropdown", options: ["auto", "inline", "bottom"] },
-        },
-      },
-      {
         name: "browse",
         selector: {
           select: { mode: "dropdown", options: ["auto", "always", "never"] },
@@ -2451,7 +2241,6 @@ const EDITOR_LABELS = {
   idle: "When idle",
   stop_behavior: "Stop button",
   browse: "Pick music button",
-  bubble_buttons: "Bubble: buttons",
   browse_height: "Picker height (px)",
   artwork: "Artwork behind the card",
   artwork_position: "Artwork position",
