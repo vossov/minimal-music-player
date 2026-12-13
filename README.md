@@ -248,7 +248,8 @@ topped up with what Music Assistant last played.
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `idle` | `dim` \| `hide` \| `show` | `dim` | What to do when nothing is playing. |
+| `idle` | `compact` \| `dim` \| `hide` \| `show` | `compact` | What to do when nothing is playing. |
+| `idle_height` | number | `52` | Card height in the `compact` idle state. |
 | `tap_action` | action | `more-info` | Tapping the artwork. |
 | `hold_action` | action | `none` | Holding the artwork. |
 | `favorite_action` | action | – | What the heart does. |
@@ -257,6 +258,13 @@ topped up with what Music Assistant last played.
 `tap_action`, `hold_action` and `favorite_action` take the standard Home
 Assistant action config (`more-info`, `navigate`, `url`, `toggle`,
 `call-service`, `none`).
+
+`compact` shrinks the card to a single low row while nothing plays: the
+speaker chips (or the speaker's name when there is only one) and the button
+to pick something to play. No transport buttons and no progress bar — there
+is nothing for them to act on. Once something starts, the card grows back to
+its full height. `dim` keeps the full card with faded content, which is how
+it behaved before 1.6.
 
 ## The heart button
 

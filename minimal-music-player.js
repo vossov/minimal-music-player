@@ -277,7 +277,8 @@ const DEFAULTS = {
   seek: true,
   show_volume: false,
   volume_step: 0.05,
-  idle: "dim", // dim | hide | show
+  idle: "compact", // compact | dim | hide | show
+  idle_height: 52,
   stop_behavior: "stop", // stop | turn_off
   live_controls: true, // radio: play becomes stop, prev/next/stop hidden
   browse: "auto", // auto (when idle) | always | never
@@ -321,6 +322,7 @@ class MinimalMusicPlayer extends HTMLElement {
     this._built = false;
     this._els = {};
     this._browsing = false;
+    this._compact = false;
     this._browseFilter = "all";
     this._browseSeq = 0;
     this._browseTimer = null;
@@ -716,6 +718,9 @@ class MinimalMusicPlayer extends HTMLElement {
       return;
     }
     this.style.display = "";
+    this._compact = idle && c.idle === "compact";
+    this._els.card.classList.toggle("compact", this._compact);
+    this._applyHeight();
     this._els.card.classList.toggle("idle", idle);
     this._els.card.classList.toggle("dim-idle", idle && c.idle === "dim");
 
@@ -793,6 +798,7 @@ class MinimalMusicPlayer extends HTMLElement {
       c.show_chips === "always" ||
       (c.show_chips === "auto" && this._entities.length > 1);
     this._els.chips.style.display = visible ? "" : "none";
+    this._els.card.classList.toggle("no-chips", !visible);
     if (!visible) return;
 
     for (const conf of this._entities) {
@@ -1166,12 +1172,27 @@ class MinimalMusicPlayer extends HTMLElement {
     );
   }
 
+  /* One place decides the card's height: the picker wins, then the compact
+   * idle row, otherwise the configured height from the stylesheet. */
+  _applyHeight() {
+    const c = this._config;
+    let height = "";
+    if (this._browsing) {
+      height = `${Math.max(c.height, Number(c.browse_height) || 0)}px`;
+    } else if (this._compact) {
+      height = `${Number(c.idle_height) || 52}px`;
+    }
+    if (this._els.card.style.height !== height) {
+      this._els.card.style.height = height;
+    }
+  }
+
   _openBrowse() {
     if (this._browsing) return;
     const els = this._els;
     this._browsing = true;
     els.card.classList.add("browsing");
-    els.card.style.height = `${Math.max(this._config.height, Number(this._config.browse_height) || 0)}px`;
+    this._applyHeight();
     els.search.value = "";
     els.search.placeholder = `Search · ${this._friendlyName(this._activeEntity())}`;
     this._refreshBrowse();
@@ -1187,7 +1208,7 @@ class MinimalMusicPlayer extends HTMLElement {
     clearTimeout(this._browseTimer);
     const els = this._els;
     els.card.classList.remove("browsing");
-    els.card.style.height = "";
+    this._applyHeight();
     els.search.blur();
     els.list.innerHTML = "";
   }
@@ -1825,6 +1846,29 @@ class MinimalMusicPlayer extends HTMLElement {
       }
       .card.bubble .b-item { border-radius: var(--bubble-border-radius, 16px); }
 
+      /* ---------------------------------------------------- compact idle
+         Nothing playing: one low row with the speakers and the button to
+         pick something. No text line unless there are no chips to name
+         the speaker, no transport buttons, no bar. */
+      .card.compact .content {
+        flex-direction: row;
+        align-items: center;
+        padding: 0 10px 0 12px;
+      }
+      .card.compact .content > * + * { margin-top: 0; margin-left: 8px; }
+      .card.compact .chips { flex: 1 1 auto; min-width: 0; margin: 0; }
+      .card.compact .spacer,
+      .card.compact .volume,
+      .card.compact .times,
+      .card.compact .progress,
+      .card.compact .cover { display: none; }
+      .card.compact .info { display: none; flex: 1 1 auto; }
+      .card.compact.no-chips .info { display: block; }
+      .card.compact .row { flex: 0 0 auto; margin-left: auto; }
+      .card.compact .controls .btn { display: none; }
+      .card.compact .controls .btn.btn-browse { display: inline-flex; margin-left: 0; }
+      .card.compact .controls .btn.btn-browse.hidden { display: none; }
+
       @media (prefers-reduced-motion: reduce) {
         .card { transition: none; }
         .marquee.scroll .text,
@@ -1953,7 +1997,7 @@ const EDITOR_SCHEMA = [
       {
         name: "idle",
         selector: {
-          select: { mode: "dropdown", options: ["dim", "hide", "show"] },
+          select: { mode: "dropdown", options: ["compact", "dim", "hide", "show"] },
         },
       },
       {
