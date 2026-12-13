@@ -716,6 +716,12 @@ class MinimalMusicPlayer extends HTMLElement {
       const vertical = tokens.includes("top") ? "top" : "bottom";
       const horizontal = tokens.includes("left") ? "left" : "right";
       card.classList.add("has-cover", `cover-${vertical}`, `cover-${horizontal}`);
+      // A thumbnail taller than the room under the chip row reaches up into
+      // it, so the chips have to stop short of it as well.
+      const chipRow = 44;
+      if (c.cover_size > c.height - COVER_INSET - chipRow) {
+        card.classList.add("cover-tall");
+      }
     }
 
     this._buildChips();
@@ -1632,8 +1638,10 @@ class MinimalMusicPlayer extends HTMLElement {
       .cover-bottom.cover-left .volume { padding-left: var(--mmp-cover-space); }
       /* The chip row scrolls, so it needs a smaller box -- padding would let
          chips slide underneath the thumbnail. */
-      .cover-top.cover-right .chips { margin-right: var(--mmp-cover-space); }
-      .cover-top.cover-left .chips { margin-left: var(--mmp-cover-space); }
+      .cover-top.cover-right .chips,
+      .cover-tall.cover-right .chips { margin-right: var(--mmp-cover-space); }
+      .cover-top.cover-left .chips,
+      .cover-tall.cover-left .chips { margin-left: var(--mmp-cover-space); }
 
       .content {
         position: relative;
