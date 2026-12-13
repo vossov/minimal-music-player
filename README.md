@@ -190,6 +190,30 @@ Each press lands on a whole percent, so holding a small step does not drift.
 They dim at 0% and 100%. Players that cannot take an absolute level fall back
 to the stepping services.
 
+### Picking something to play
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `browse` | `auto` \| `always` \| `never` | `auto` | The pick-music button. `auto` shows it only while nothing is playing. |
+| `browse_height` | number | `260` | Height of the card while the picker is open. |
+
+When the speaker is idle a small playlist button appears after the controls.
+It opens a search field over the card with your recent playlists and radio
+stations underneath; type to search, tap a result and it plays on the speaker
+you have selected (the placeholder says which one). The pill next to the
+field cycles between **All**, **Music** (playlists, artists, albums, tracks)
+and **Radio**.
+
+This needs a **Music Assistant** player: the card uses Music Assistant's own
+`search`, `get_library` and `play_media` actions, so it searches every
+provider you have set up there — Spotify, TuneIn, Radio Browser, your local
+library. For other `media_player` entities the button does not appear.
+*Music* is a filter on media type, not on provider: if you have more music
+providers than Spotify, their results show up too.
+
+Recents are what you last started from this card (kept in the browser),
+topped up with what Music Assistant last played.
+
 ### Progress and volume
 
 | Option | Type | Default | Description |

@@ -8,7 +8,7 @@
  * as a module resource.
  */
 
-const CARD_VERSION = "1.5.1";
+const CARD_VERSION = "1.6.0";
 
 /* ------------------------------------------------------------------ icons */
 
@@ -38,6 +38,15 @@ const ICONS = {
   speaker:
     "M12,3A3,3 0 0,0 9,6A3,3 0 0,0 12,9A3,3 0 0,0 15,6A3,3 0 0,0 12,3M12,11A5,5 0 0,0 7,16A5,5 0 0,0 12,21A5,5 0 0,0 17,16A5,5 0 0,0 12,11M12,13A3,3 0 0,1 15,16A3,3 0 0,1 12,19A3,3 0 0,1 9,16A3,3 0 0,1 12,13Z",
   menu: "M3,6H21V8H3V6M3,11H21V13H3V11M3,16H21V18H3V16Z",
+  browse:
+    "M15,6H3V8H15V6M15,10H3V12H15V10M3,16H11V14H3V16M17,6V14.18C16.69,14.07 16.35,14 16,14A3,3 0 0,0 13,17A3,3 0 0,0 16,20A3,3 0 0,0 19,17V8H22V6H17Z",
+  search:
+    "M9.5,3A6.5,6.5 0 0,1 16,9.5C16,11.11 15.41,12.59 14.44,13.73L14.71,14H15.5L20.5,19L19,20.5L14,15.5V14.71L13.73,14.44C12.59,15.41 11.11,16 9.5,16A6.5,6.5 0 0,1 3,9.5A6.5,6.5 0 0,1 9.5,3M9.5,5C7,5 5,7 5,9.5C5,12 7,14 9.5,14C12,14 14,12 14,9.5C14,7 12,5 9.5,5Z",
+  close:
+    "M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z",
+  radio:
+    "M20,6A2,2 0 0,1 22,8V20A2,2 0 0,1 20,22H4A2,2 0 0,1 2,20V8C2,7.15 2.53,6.42 3.28,6.13L15.71,1L16.47,2.83L8.83,6H20M20,8H4V12H16V10H18V12H20V8M7,14A3,3 0 0,0 4,17A3,3 0 0,0 7,20A3,3 0 0,0 10,17A3,3 0 0,0 7,14Z",
+  note: "M12,3V13.55C11.41,13.21 10.73,13 10,13A4,4 0 0,0 6,17A4,4 0 0,0 10,21A4,4 0 0,0 14,17V7H18V3H12Z",
 };
 
 /* ------------------------------------------------- media_player constants */
@@ -121,6 +130,68 @@ function formatTime(seconds) {
   const s = total % 60;
   const pad = (n) => String(n).padStart(2, "0");
   return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+}
+
+/* ---------------------------------------------------------------- browse
+ * Picking something to play goes through Music Assistant's own actions:
+ * music_assistant.search and get_library return their results as a service
+ * response, play_media starts it. Both need the integration's config entry,
+ * which the entity registry hands out without admin rights. */
+const BROWSE_FILTERS = {
+  all: { label: "All", types: ["playlist", "radio", "artist", "album", "track"] },
+  music: { label: "Music", types: ["playlist", "artist", "album", "track"] },
+  radio: { label: "Radio", types: ["radio"] },
+};
+const BROWSE_ORDER = ["all", "music", "radio"];
+const RESULT_KEYS = {
+  playlist: "playlists",
+  radio: "radio",
+  artist: "artists",
+  album: "albums",
+  track: "tracks",
+};
+const RECENT_KEY = "minimal-music-player-recent";
+const RECENT_MAX = 12;
+
+function loadRecent() {
+  try {
+    const list = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]");
+    return Array.isArray(list) ? list.filter((i) => i && i.uri) : [];
+  } catch (err) {
+    return [];
+  }
+}
+
+function saveRecent(item) {
+  const entry = {
+    uri: item.uri,
+    media_type: item.media_type,
+    name: item.name,
+    image: item.image || null,
+    artists: item.artists || [],
+  };
+  const list = [entry].concat(loadRecent().filter((i) => i.uri !== item.uri));
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, RECENT_MAX)));
+  } catch (err) {
+    // Private mode or a full quota: recents are a convenience, not a feature.
+  }
+}
+
+function itemSubtitle(item) {
+  const type = item.media_type || "";
+  const label = type === "radio" ? "Radio" : type.charAt(0).toUpperCase() + type.slice(1);
+  const artists = (item.artists || [])
+    .map((a) => a && a.name)
+    .filter(Boolean)
+    .join(", ");
+  return artists && type !== "artist" ? `${label} · ${artists}` : label;
+}
+
+function imageUrl(url) {
+  if (!url || typeof url !== "string") return null;
+  const abs = url.startsWith("/") ? `${location.origin}${url}` : url;
+  return abs.replace(/["\\\n\r]/g, encodeURIComponent);
 }
 
 /* Home Assistant themes publish their colours as CSS custom properties on
@@ -208,6 +279,8 @@ const DEFAULTS = {
   idle: "dim", // dim | hide | show
   stop_behavior: "stop", // stop | turn_off
   live_controls: true, // radio: play becomes stop, prev/next/stop hidden
+  browse: "auto", // auto (when idle) | always | never
+  browse_height: 260,
   favorite_entity: null,
   favorite_action: null,
   tap_action: { action: "more-info" },
@@ -246,6 +319,11 @@ class MinimalMusicPlayer extends HTMLElement {
     this._seeking = false;
     this._built = false;
     this._els = {};
+    this._browsing = false;
+    this._browseFilter = "all";
+    this._browseSeq = 0;
+    this._browseTimer = null;
+    this._entryIds = {}; // entity id -> Music Assistant config entry promise
   }
 
   static getStubConfig(hass) {
@@ -465,6 +543,19 @@ class MinimalMusicPlayer extends HTMLElement {
         <div class="volume"><input type="range" min="0" max="100" step="1" /></div>
       </div>
       <div class="progress"><div class="fill"></div></div>
+      <div class="browse">
+        <div class="b-bar">
+          <label class="b-field">
+            <svg viewBox="0 0 24 24"><path d="${ICONS.search}"/></svg>
+            <input type="search" autocomplete="off" spellcheck="false" />
+          </label>
+          <button type="button" class="b-filter"></button>
+          <button type="button" class="b-close" aria-label="Close">
+            <svg viewBox="0 0 24 24"><path d="${ICONS.close}"/></svg>
+          </button>
+        </div>
+        <div class="b-list"></div>
+      </div>
     `;
     root.appendChild(card);
 
@@ -482,6 +573,10 @@ class MinimalMusicPlayer extends HTMLElement {
       slider: card.querySelector(".volume input"),
       progress: card.querySelector(".progress"),
       fill: card.querySelector(".fill"),
+      browse: card.querySelector(".browse"),
+      search: card.querySelector(".browse input"),
+      filter: card.querySelector(".b-filter"),
+      list: card.querySelector(".b-list"),
       buttons: {},
     };
 
@@ -494,6 +589,7 @@ class MinimalMusicPlayer extends HTMLElement {
 
     this._buildChips();
     this._buildControls();
+    this._buildBrowse();
 
     // Card-level tap / hold on the artwork itself.
     const surface = card.querySelector(".scrim");
@@ -588,6 +684,20 @@ class MinimalMusicPlayer extends HTMLElement {
         path: button.querySelector("path"),
       };
     }
+
+    if (c.browse !== "never") {
+      const button = document.createElement("button");
+      button.className = "btn btn-browse";
+      button.type = "button";
+      button.setAttribute("aria-label", "Choose something to play");
+      button.innerHTML = `<svg viewBox="0 0 24 24"><path d="${ICONS.browse}"/></svg>`;
+      button.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        this._openBrowse();
+      });
+      container.appendChild(button);
+      this._els.browseButton = button;
+    }
   }
 
   /* --------------------------------------------------------------- update */
@@ -614,6 +724,7 @@ class MinimalMusicPlayer extends HTMLElement {
     this._updateControls(stateObj, state);
     this._updateProgress(stateObj);
     this._updateVolume(stateObj);
+    this._updateBrowseButton(entityId, idle);
   }
 
   _updateBackground(stateObj) {
@@ -966,6 +1077,241 @@ class MinimalMusicPlayer extends HTMLElement {
     });
   }
 
+  /* --------------------------------------------------------------- browse */
+
+  _buildBrowse() {
+    const els = this._els;
+    els.browse.addEventListener("click", (ev) => ev.stopPropagation());
+    els.browse.addEventListener("pointerdown", (ev) => ev.stopPropagation());
+    els.card.querySelector(".b-close").addEventListener("click", () =>
+      this._closeBrowse(),
+    );
+    els.filter.addEventListener("click", () => {
+      const i = BROWSE_ORDER.indexOf(this._browseFilter);
+      this._browseFilter = BROWSE_ORDER[(i + 1) % BROWSE_ORDER.length];
+      this._refreshBrowse();
+    });
+    // Keys typed here belong to the field, not to Home Assistant's
+    // dashboard shortcuts.
+    els.search.addEventListener("keydown", (ev) => {
+      ev.stopPropagation();
+      if (ev.key === "Escape") this._closeBrowse();
+      if (ev.key === "Enter") {
+        const first = els.list.querySelector(".b-item");
+        if (first) first.click();
+      }
+    });
+    els.search.addEventListener("input", () => {
+      clearTimeout(this._browseTimer);
+      this._browseTimer = window.setTimeout(() => this._refreshBrowse(), 350);
+    });
+  }
+
+  /* Music Assistant players are recognised from the entity registry entry
+   * the frontend already holds. Null when that is not available (very old
+   * Home Assistant), in which case the button is offered and the lookup on
+   * open decides. */
+  _isMusicAssistant(entityId) {
+    const reg = this._hass && this._hass.entities;
+    if (!reg) return null;
+    const entry = reg[entityId];
+    return !!entry && entry.platform === "music_assistant";
+  }
+
+  _updateBrowseButton(entityId, idle) {
+    const button = this._els.browseButton;
+    if (!button) return;
+    const mode = this._config.browse;
+    const show =
+      this._isMusicAssistant(entityId) !== false &&
+      (mode === "always" || idle);
+    button.classList.toggle("hidden", !show);
+    if (this._browsing && this._isMusicAssistant(entityId) === false) {
+      this._closeBrowse();
+    }
+  }
+
+  _configEntry(entityId) {
+    if (!this._entryIds[entityId]) {
+      this._entryIds[entityId] = this._hass
+        .callWS({ type: "config/entity_registry/get", entity_id: entityId })
+        .then((entry) => {
+          if (!entry || entry.platform !== "music_assistant") {
+            const err = new Error("not a Music Assistant player");
+            err.notMusicAssistant = true;
+            throw err;
+          }
+          return entry.config_entry_id;
+        });
+      // Do not cache a failure: the next open should try again.
+      this._entryIds[entityId].catch(() => {
+        delete this._entryIds[entityId];
+      });
+    }
+    return this._entryIds[entityId];
+  }
+
+  _maResponse(service, data) {
+    return this._configEntry(this._activeEntity()).then((entryId) =>
+      this._hass
+        .callWS({
+          type: "call_service",
+          domain: "music_assistant",
+          service,
+          service_data: { config_entry_id: entryId, ...data },
+          return_response: true,
+        })
+        .then((result) => (result && result.response) || {}),
+    );
+  }
+
+  _openBrowse() {
+    if (this._browsing) return;
+    const els = this._els;
+    this._browsing = true;
+    els.card.classList.add("browsing");
+    els.card.style.height = `${Math.max(this._config.height, Number(this._config.browse_height) || 0)}px`;
+    els.search.value = "";
+    els.search.placeholder = `Search · ${this._friendlyName(this._activeEntity())}`;
+    this._refreshBrowse();
+    // On a phone the keyboard would cover the recents you opened this for.
+    const coarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+    if (!coarse) els.search.focus();
+  }
+
+  _closeBrowse() {
+    if (!this._browsing) return;
+    this._browsing = false;
+    this._browseSeq++;
+    clearTimeout(this._browseTimer);
+    const els = this._els;
+    els.card.classList.remove("browsing");
+    els.card.style.height = "";
+    els.search.blur();
+    els.list.innerHTML = "";
+  }
+
+  _refreshBrowse() {
+    const els = this._els;
+    const filter = BROWSE_FILTERS[this._browseFilter];
+    els.filter.textContent = filter.label;
+    const query = els.search.value.trim();
+    const seq = ++this._browseSeq;
+    const current = () => this._browsing && seq === this._browseSeq;
+
+    if (query.length < 2) {
+      // Recents: what was started from this card first, topped up with what
+      // Music Assistant last played.
+      const local = loadRecent().filter((i) => filter.types.includes(i.media_type));
+      this._renderBrowse(local, local.length ? "" : "Loading…");
+      const types = filter.types.filter((t) => t === "playlist" || t === "radio");
+      Promise.all(
+        types.map((media_type) =>
+          this._maResponse("get_library", {
+            media_type,
+            order_by: "last_played_desc",
+            limit: 8,
+          }).then((r) => r.items || []),
+        ),
+      )
+        .then((lists) => {
+          if (!current()) return;
+          const merged = local.slice();
+          const longest = Math.max(0, ...lists.map((l) => l.length));
+          for (let i = 0; i < longest; i++) {
+            for (const list of lists) if (list[i]) merged.push(list[i]);
+          }
+          this._renderBrowse(this._dedupe(merged).slice(0, RECENT_MAX), "Nothing played yet");
+        })
+        .catch((err) => {
+          if (current()) this._renderBrowse(local, this._browseError(err));
+        });
+      return;
+    }
+
+    this._renderBrowse([], "Searching…");
+    this._maResponse("search", {
+      name: query,
+      media_type: filter.types,
+      limit: 5,
+    })
+      .then((result) => {
+        if (!current()) return;
+        const items = [];
+        for (const type of filter.types) {
+          for (const item of result[RESULT_KEYS[type]] || []) items.push(item);
+        }
+        this._renderBrowse(this._dedupe(items), "No results");
+      })
+      .catch((err) => {
+        if (current()) this._renderBrowse([], this._browseError(err));
+      });
+  }
+
+  _browseError(err) {
+    return err && err.notMusicAssistant
+      ? "This speaker is not a Music Assistant player"
+      : "Music Assistant did not answer";
+  }
+
+  _dedupe(items) {
+    const seen = {};
+    return items.filter((item) => {
+      if (!item || !item.uri || seen[item.uri]) return false;
+      seen[item.uri] = true;
+      return true;
+    });
+  }
+
+  _renderBrowse(items, emptyText) {
+    const list = this._els.list;
+    list.innerHTML = "";
+    list.scrollTop = 0;
+    if (!items.length) {
+      const empty = document.createElement("div");
+      empty.className = "b-empty";
+      empty.textContent = emptyText;
+      list.appendChild(empty);
+      return;
+    }
+    for (const item of items) {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "b-item";
+      row.innerHTML = `
+        <span class="b-art"><svg viewBox="0 0 24 24"><path d=""/></svg></span>
+        <span class="b-text"><span class="b-name"></span><span class="b-sub"></span></span>
+      `;
+      const art = row.querySelector(".b-art");
+      const url = imageUrl(item.image);
+      row.querySelector("path").setAttribute(
+        "d",
+        item.media_type === "radio" ? ICONS.radio : ICONS.note,
+      );
+      if (url) {
+        art.style.backgroundImage = `url("${url}")`;
+        art.classList.add("has-img");
+      }
+      row.querySelector(".b-name").textContent = item.name || item.uri;
+      row.querySelector(".b-sub").textContent = itemSubtitle(item);
+      row.addEventListener("click", () => this._playItem(item));
+      list.appendChild(row);
+    }
+  }
+
+  _playItem(item) {
+    const entityId = this._activeEntity();
+    this._selected = entityId;
+    this._call("music_assistant", "play_media", {
+      entity_id: entityId,
+      media_id: item.uri,
+      media_type: item.media_type,
+      enqueue: "replace",
+    });
+    saveRecent(item);
+    this._closeBrowse();
+  }
+
   /* --------------------------------------------------------------- ticker */
 
   _startTicker() {
@@ -1309,7 +1655,117 @@ class MinimalMusicPlayer extends HTMLElement {
         transition: transform 500ms linear;
       }
 
+      /* ----------------------------------------------------------- browse */
+      .card { transition: height 200ms ease; }
+      .browse {
+        position: absolute;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        left: 0;
+        z-index: 3;
+        display: none;
+        flex-direction: column;
+        padding: 10px 12px 8px;
+        box-sizing: border-box;
+        background: rgba(12, 12, 16, 0.72);
+        -webkit-backdrop-filter: blur(14px);
+        backdrop-filter: blur(14px);
+      }
+      .card.browsing .browse { display: flex; }
+      .card.browsing .content,
+      .card.browsing .progress,
+      .card.browsing .cover { visibility: hidden; }
+
+      .b-bar { display: flex; align-items: center; flex: 0 0 auto; }
+      .b-bar > * + * { margin-left: 6px; }
+      .b-field {
+        flex: 1 1 auto;
+        min-width: 0;
+        display: flex;
+        align-items: center;
+        height: 30px;
+        padding: 0 10px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.12);
+      }
+      .b-field svg { width: 16px; height: 16px; fill: currentColor; opacity: 0.6; flex: 0 0 auto; }
+      .b-field input {
+        flex: 1 1 auto;
+        min-width: 0;
+        margin-left: 6px;
+        border: 0;
+        outline: 0;
+        background: none;
+        color: inherit;
+        font: inherit;
+        font-size: 14px;
+        -webkit-appearance: none;
+        appearance: none;
+      }
+      .b-field input::placeholder { color: rgba(255, 255, 255, 0.5); }
+      .b-field input::-webkit-search-cancel-button { display: none; }
+      .b-filter,
+      .b-close {
+        flex: 0 0 auto;
+        height: 30px;
+        border: 0;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.12);
+        color: inherit;
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      .b-filter { padding: 0 11px; min-width: 52px; }
+      .b-close { width: 30px; padding: 0; line-height: 0; }
+      .b-close svg { width: 16px; height: 16px; fill: currentColor; }
+
+      .b-list {
+        flex: 1 1 auto;
+        min-height: 0;
+        margin: 8px -6px 0;
+        overflow-y: auto;
+        scrollbar-width: none;
+      }
+      .b-list::-webkit-scrollbar { display: none; }
+      .b-empty { padding: 10px 6px; font-size: 13px; opacity: 0.6; }
+      .b-item {
+        display: flex;
+        align-items: center;
+        width: 100%;
+        padding: 5px 6px;
+        border: 0;
+        border-radius: 10px;
+        background: none;
+        color: inherit;
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
+      }
+      .b-item:hover { background: rgba(255, 255, 255, 0.1); }
+      /* Own rule: an unknown pseudo-class would drop :hover with it. */
+      .b-item:focus-visible { background: rgba(255, 255, 255, 0.1); outline: 0; }
+      .b-art {
+        width: 34px;
+        height: 34px;
+        flex: 0 0 auto;
+        border-radius: 6px;
+        background-color: rgba(255, 255, 255, 0.12);
+        background-size: cover;
+        background-position: center;
+        display: grid;
+        place-items: center;
+      }
+      .b-art svg { width: 18px; height: 18px; fill: currentColor; opacity: 0.6; }
+      .b-art.has-img svg { display: none; }
+      .b-text { display: flex; flex-direction: column; min-width: 0; margin-left: 10px; }
+      .b-name, .b-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .b-name { font-size: 14px; }
+      .b-sub { font-size: 11px; opacity: 0.6; margin-top: 2px; }
+
       @media (prefers-reduced-motion: reduce) {
+        .card { transition: none; }
         .marquee.scroll .text,
         .eq i,
         .btn.pulse { animation: none; }
@@ -1431,6 +1887,16 @@ const EDITOR_SCHEMA = [
           select: { mode: "dropdown", options: ["stop", "turn_off"] },
         },
       },
+      {
+        name: "browse",
+        selector: {
+          select: { mode: "dropdown", options: ["auto", "always", "never"] },
+        },
+      },
+      {
+        name: "browse_height",
+        selector: { number: { min: 160, max: 600, mode: "box" } },
+      },
       { name: "artwork_position", selector: { text: {} } },
       { name: "accent", selector: { text: {} } },
       { name: "icon_color", selector: { text: {} } },
@@ -1470,6 +1936,8 @@ const EDITOR_LABELS = {
   show_chips: "Speaker chips",
   idle: "When idle",
   stop_behavior: "Stop button",
+  browse: "Pick music button",
+  browse_height: "Picker height (px)",
   artwork_position: "Artwork position",
   accent: "Accent colour",
   icon_color: "Icon colour",
