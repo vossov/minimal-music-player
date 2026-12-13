@@ -80,7 +80,7 @@ giving this one card a different theme than its dashboard; it puts that
 theme's variables on the card, in its light or dark mode as Home Assistant is
 set.
 
-`auto` switches to the Bubble layout when the theme in effect is made for
+`auto` switches to the Bubble style when the theme in effect is made for
 Bubble Card: when it sets Bubble Card's variables (`--bubble-main-background-color`,
 `--bubble-accent-color`, `--bubble-border-radius`, …), as
 [Frosted Glass](https://github.com/wessamlauf/homeassistant-frosted-glass-themes)
@@ -90,7 +90,7 @@ them). Otherwise the standard layout. Set `card_style` to override it.
 
 **Glass themes.** Themes like Frosted Glass make cards transparent and publish
 their frost as variables: `--ha-card-backdrop-filter`, `--ha-card-glass-tint`
-and `--ha-card-glass-inset-shadow`. In the Bubble layout the card paints that
+and `--ha-card-glass-inset-shadow`. In the Bubble style the card paints that
 layer itself, so it turns to glass like the cards around it, without
 card-mod. Themes that do not set them are unaffected.
 
