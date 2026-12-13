@@ -59,16 +59,36 @@ entities:
     name: Keuken
 ```
 
+The order of the list is the order of the chips. In the GUI editor the
+speakers have their own list with up/down arrows to reorder them, a cross to
+remove one and a picker below to add one.
+
 The card follows whichever player is playing. Tap a chip to control a specific
 one; that choice sticks until that player stops. Long-press (right click) a
 chip for the more-info dialog.
+
+### Style
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `card_style` | `theme` \| `bubble` | `theme` | `theme` looks like any other card in your Home Assistant theme; `bubble` matches a Bubble Card dashboard. |
+
+`theme` takes its corners from `--ha-card-border-radius`, so it lines up with
+the cards around it. `bubble` gives the buttons round filled backgrounds,
+fills the play button with the accent colour and rounds the card off further.
+It reads Bubble Card's own variables when your theme sets them —
+`--bubble-border-radius`, `--bubble-accent-color`,
+`--bubble-media-player-border-radius`,
+`--bubble-media-player-button-background-color`, `--bubble-box-shadow`,
+`--bubble-border` and the like — and falls back to sensible values when it
+does not, so Bubble Card itself does not need to be installed.
 
 ### Layout
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `height` | number | `132` | Card height in pixels. |
-| `radius` | number | `18` | Corner radius. |
+| `radius` | number | *theme* | Corner radius in pixels. Leave it out to follow the style above. |
 | `font_size` | number | `15` | Size of the text line. |
 | `control_size` | number | `24` | Icon size. |
 

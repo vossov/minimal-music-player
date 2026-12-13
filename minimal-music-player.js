@@ -248,7 +248,8 @@ function renderTemplate(template, values) {
 const DEFAULTS = {
   entities: [],
   height: 132,
-  radius: 18,
+  card_style: "theme", // theme | bubble
+  radius: null, // null: follow the theme (or Bubble Card's variables)
   artwork: "background", // background | none
   artwork_fit: "cover", // cover | contain
   artwork_position: "center center",
@@ -527,7 +528,7 @@ class MinimalMusicPlayer extends HTMLElement {
     root.appendChild(style);
 
     const card = document.createElement("ha-card");
-    card.className = "card";
+    card.className = c.card_style === "bubble" ? "card bubble" : "card";
     card.innerHTML = `
       <div class="bg"></div>
       <div class="scrim"></div>
@@ -1332,6 +1333,18 @@ class MinimalMusicPlayer extends HTMLElement {
 
   /* ------------------------------------------------------------------ css */
 
+  /* A number from the config wins; otherwise the corners come from the
+   * theme, the way every other card on the dashboard gets them. */
+  _radius() {
+    const r = this._config.radius;
+    if (r !== null && r !== undefined && r !== "" && !isNaN(Number(r))) {
+      return `${Number(r)}px`;
+    }
+    return this._config.card_style === "bubble"
+      ? "var(--bubble-media-player-border-radius, var(--bubble-border-radius, 32px))"
+      : "var(--ha-card-border-radius, 12px)";
+  }
+
   _css() {
     const c = this._config;
     const fit = c.artwork_fit === "contain" ? "contain" : "cover";
@@ -1340,7 +1353,7 @@ class MinimalMusicPlayer extends HTMLElement {
         --mmp-accent: ${cssColor(c.accent, "#ffffff")};
         --mmp-icon-color: ${cssColor(c.icon_color, "#ffffff")};
         --mmp-height: ${c.height}px;
-        --mmp-radius: ${c.radius}px;
+        --mmp-radius: ${this._radius()};
         --mmp-icon: ${c.control_size}px;
         --mmp-font: ${c.font_size}px;
         --mmp-cover: ${c.cover_size}px;
@@ -1764,6 +1777,50 @@ class MinimalMusicPlayer extends HTMLElement {
       .b-name { font-size: 14px; }
       .b-sub { font-size: 11px; opacity: 0.6; margin-top: 2px; }
 
+      /* ------------------------------------------------------ bubble style
+         Follows Bubble Card's theme variables where they are set, so the
+         card sits with the rest of a Bubble dashboard. */
+      .card.bubble {
+        box-shadow: var(--bubble-media-player-box-shadow, var(--bubble-box-shadow, none));
+        border: var(--bubble-border, none);
+      }
+      .card.bubble .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: calc(var(--mmp-icon) + 12px);
+        height: calc(var(--mmp-icon) + 12px);
+        padding: 0;
+        margin: 0;
+        border-radius: var(--bubble-media-player-buttons-border-radius, var(--bubble-border-radius, 999px));
+        background: var(--bubble-media-player-button-background-color, rgba(255, 255, 255, 0.14));
+      }
+      .card.bubble .btn.hidden { display: none; }
+      .card.bubble .btn:not(.hidden) ~ .btn { margin-left: 8px; }
+      .card.bubble .btn svg {
+        width: calc(var(--mmp-icon) - 4px);
+        height: calc(var(--mmp-icon) - 4px);
+        filter: none;
+      }
+      .card.bubble .btn-play {
+        background: var(--bubble-accent-color, var(--mmp-accent));
+        color: var(--bubble-media-player-play-pause-icon-color, var(--primary-background-color, #101014));
+      }
+      .card.bubble .chip,
+      .card.bubble .b-field,
+      .card.bubble .b-filter,
+      .card.bubble .b-close {
+        border-radius: var(--bubble-sub-button-border-radius, var(--bubble-border-radius, 999px));
+      }
+      .card.bubble .chip {
+        border-color: transparent;
+        background: var(--bubble-sub-button-background-color, rgba(255, 255, 255, 0.14));
+      }
+      .card.bubble .chip.active {
+        background: rgba(255, 255, 255, 0.92);
+      }
+      .card.bubble .b-item { border-radius: var(--bubble-border-radius, 16px); }
+
       @media (prefers-reduced-motion: reduce) {
         .card { transition: none; }
         .marquee.scroll .text,
@@ -1779,10 +1836,24 @@ customElements.define("minimal-music-player", MinimalMusicPlayer);
 
 /* ----------------------------------------------------------- gui editor */
 
+/* The speakers are edited in a list of their own above the form, so they
+ * can be put in order; the form's entity selector cannot reorder. */
+const EDITOR_ADD_SCHEMA = [
+  { name: "add", selector: { entity: { filter: { domain: "media_player" } } } },
+];
+
 const EDITOR_SCHEMA = [
   {
-    name: "entities",
-    selector: { entity: { multiple: true, filter: { domain: "media_player" } } },
+    name: "card_style",
+    selector: {
+      select: {
+        mode: "dropdown",
+        options: [
+          { value: "theme", label: "Home Assistant theme" },
+          { value: "bubble", label: "Bubble Card" },
+        ],
+      },
+    },
   },
   { name: "title_format", selector: { text: {} } },
   {
@@ -1910,10 +1981,12 @@ const EDITOR_SCHEMA = [
 
 const EDITOR_LABELS = {
   entities: "Speakers",
+  add: "Add speaker",
+  card_style: "Style",
   title_format: "Text line",
   controls: "Buttons",
   height: "Height (px)",
-  radius: "Corner radius",
+  radius: "Corner radius (empty: theme)",
   control_size: "Icon size",
   font_size: "Font size",
   blur: "Artwork blur",
@@ -1960,20 +2033,65 @@ class MinimalMusicPlayerEditor extends HTMLElement {
   set hass(hass) {
     this._hass = hass;
     if (this._form) this._form.hass = hass;
+    if (this._addForm) this._addForm.hass = hass;
+    if (this._list) this._renderSpeakers();
+  }
+
+  _speakers() {
+    return (this._config.entities || []).map(normalizeEntity).filter(Boolean);
   }
 
   _data() {
-    const entities = (this._config.entities || [])
-      .map(normalizeEntity)
-      .filter(Boolean)
-      .map((e) => e.entity);
-    return { ...DEFAULTS, ...this._config, entities };
+    return { ...DEFAULTS, ...this._config };
   }
 
   _render() {
     if (!this._form) {
       this.shadowRoot.innerHTML = `
         <style>
+          .label {
+            margin: 0 0 6px;
+            font-size: 14px;
+            color: var(--primary-text-color);
+          }
+          .speakers { margin-bottom: 8px; }
+          .speaker {
+            display: flex;
+            align-items: center;
+            min-height: 40px;
+            padding: 0 4px 0 12px;
+            border: 1px solid var(--divider-color, rgba(127, 127, 127, 0.3));
+            border-radius: 10px;
+          }
+          .speaker + .speaker { margin-top: 6px; }
+          .speaker .name {
+            flex: 1 1 auto;
+            min-width: 0;
+            overflow: hidden;
+            white-space: nowrap;
+            text-overflow: ellipsis;
+            color: var(--primary-text-color);
+          }
+          .speaker .id {
+            margin-left: 6px;
+            font-size: 12px;
+            color: var(--secondary-text-color);
+          }
+          .speaker button {
+            flex: 0 0 auto;
+            width: 34px;
+            height: 34px;
+            border: 0;
+            border-radius: 50%;
+            background: none;
+            color: var(--secondary-text-color);
+            cursor: pointer;
+            line-height: 0;
+          }
+          .speaker button:hover { background: rgba(127, 127, 127, 0.15); }
+          .speaker button[disabled] { opacity: 0.25; pointer-events: none; }
+          .speaker svg { width: 20px; height: 20px; fill: currentColor; }
+          .add { display: block; margin-bottom: 16px; }
           .hint {
             margin-top: 12px;
             font-size: 12px;
@@ -1982,7 +2100,28 @@ class MinimalMusicPlayerEditor extends HTMLElement {
           }
           code { font-size: 11px; }
         </style>
+        <div class="label">Speakers</div>
+        <div class="speakers"></div>
       `;
+      this._list = this.shadowRoot.querySelector(".speakers");
+
+      this._addForm = document.createElement("ha-form");
+      this._addForm.className = "add";
+      this._addForm.schema = EDITOR_ADD_SCHEMA;
+      this._addForm.data = {};
+      this._addForm.computeLabel = (schema) =>
+        EDITOR_LABELS[schema.name] || schema.name;
+      this._addForm.addEventListener("value-changed", (ev) => {
+        ev.stopPropagation();
+        const id = ev.detail.value && ev.detail.value.add;
+        this._addForm.data = {};
+        if (!id) return;
+        const speakers = this._speakers();
+        if (speakers.some((e) => e.entity === id)) return;
+        this._setSpeakers(speakers.concat({ entity: id }));
+      });
+      this.shadowRoot.appendChild(this._addForm);
+
       this._form = document.createElement("ha-form");
       this._form.schema = EDITOR_SCHEMA;
       this._form.computeLabel = (schema) =>
@@ -1999,26 +2138,75 @@ class MinimalMusicPlayerEditor extends HTMLElement {
         "in YAML. <code>tap_action</code>, <code>hold_action</code> and per-speaker names are YAML-only too.";
       this.shadowRoot.appendChild(hint);
     }
-    if (this._hass) this._form.hass = this._hass;
+    if (this._hass) {
+      this._form.hass = this._hass;
+      this._addForm.hass = this._hass;
+    }
     this._form.data = this._data();
+    this._renderSpeakers();
+  }
+
+  _renderSpeakers() {
+    const list = this._list;
+    const speakers = this._speakers();
+    list.innerHTML = "";
+    const states = (this._hass && this._hass.states) || {};
+
+    speakers.forEach((conf, index) => {
+      const row = document.createElement("div");
+      row.className = "speaker";
+      const stateObj = states[conf.entity];
+      const name =
+        conf.name || (stateObj && stateObj.attributes.friendly_name) || conf.entity;
+      row.innerHTML = `
+        <span class="name"></span>
+        <button type="button" data-move="-1" title="Move up"><svg viewBox="0 0 24 24"><path d="M7.41,15.41L12,10.83L16.59,15.41L18,14L12,8L6,14L7.41,15.41Z"/></svg></button>
+        <button type="button" data-move="1" title="Move down"><svg viewBox="0 0 24 24"><path d="M7.41,8.58L12,13.17L16.59,8.58L18,10L12,16L6,10L7.41,8.58Z"/></svg></button>
+        <button type="button" data-remove title="Remove"><svg viewBox="0 0 24 24"><path d="${ICONS.close}"/></svg></button>
+      `;
+      const label = row.querySelector(".name");
+      label.textContent = name;
+      if (name !== conf.entity) {
+        const id = document.createElement("span");
+        id.className = "id";
+        id.textContent = conf.entity;
+        label.appendChild(id);
+      }
+      const up = row.querySelector('[data-move="-1"]');
+      const down = row.querySelector('[data-move="1"]');
+      if (index === 0) up.disabled = true;
+      if (index === speakers.length - 1) down.disabled = true;
+      const move = (delta) => {
+        const next = speakers.slice();
+        const [item] = next.splice(index, 1);
+        next.splice(index + delta, 0, item);
+        this._setSpeakers(next);
+      };
+      up.addEventListener("click", () => move(-1));
+      down.addEventListener("click", () => move(1));
+      row.querySelector("[data-remove]").addEventListener("click", () => {
+        this._setSpeakers(speakers.filter((_, i) => i !== index));
+      });
+      list.appendChild(row);
+    });
+  }
+
+  /* Speakers without overrides go back to the YAML as plain ids. */
+  _setSpeakers(speakers) {
+    const entities = speakers.map((e) =>
+      Object.keys(e).length > 1 ? e : e.entity,
+    );
+    this._emit({ ...this._config, entities });
   }
 
   _valueChanged(ev) {
     ev.stopPropagation();
     const value = { ...ev.detail.value };
 
-    // Keep per-entity overrides (name/icon) that the form does not know about.
-    const previous = (this._config.entities || [])
-      .map(normalizeEntity)
-      .filter(Boolean);
-    value.entities = (value.entities || []).map((id) => {
-      const existing = previous.find((e) => e.entity === id);
-      return existing && Object.keys(existing).length > 1 ? existing : id;
-    });
-
     // Drop anything still equal to the default so the YAML stays short.
-    const config = { type: this._config.type || "custom:minimal-music-player" };
+    const config = {};
     for (const [key, val] of Object.entries(value)) {
+      if (key === "entities" || key === "type") continue;
       if (val === undefined || val === null || val === "") continue;
       if (JSON.stringify(val) === JSON.stringify(DEFAULTS[key])) continue;
       config[key] = val;
@@ -2026,8 +2214,16 @@ class MinimalMusicPlayerEditor extends HTMLElement {
     for (const key of ["tap_action", "hold_action", "favorite_action", "idle_format"]) {
       if (this._config[key] !== undefined) config[key] = this._config[key];
     }
+    this._emit({ entities: this._config.entities || [], ...config });
+  }
 
+  _emit(rest) {
+    const config = {
+      type: this._config.type || "custom:minimal-music-player",
+      ...rest,
+    };
     this._config = config;
+    this._renderSpeakers();
     fireEvent(this, "config-changed", { config });
   }
 }
