@@ -1452,14 +1452,26 @@ class MinimalMusicPlayer extends HTMLElement {
   _playItem(item) {
     const entityId = this._activeEntity();
     this._selected = entityId;
-    this._call("music_assistant", "play_media", {
-      entity_id: entityId,
-      media_id: item.uri,
-      media_type: item.media_type,
-      enqueue: "replace",
-    });
     saveRecent(item);
     this._closeBrowse();
+    // callService rejects when Music Assistant refuses (unknown item,
+    // speaker unavailable, ...). Say so instead of silently doing nothing.
+    Promise.resolve()
+      .then(() =>
+        this._hass.callService("music_assistant", "play_media", {
+          entity_id: entityId,
+          media_id: item.uri,
+          media_type: item.media_type,
+          enqueue: "replace",
+        }),
+      )
+      .catch((err) => {
+        const reason = (err && (err.message || err.code)) || String(err);
+        console.warn("minimal-music-player: play_media failed", entityId, item, err);
+        fireEvent(this, "hass-notification", {
+          message: "Could not play " + (item.name || item.uri) + ": " + reason,
+        });
+      });
   }
 
   /* --------------------------------------------------------------- ticker */
@@ -1939,7 +1951,7 @@ class MinimalMusicPlayer extends HTMLElement {
       .card.compact .content {
         flex-direction: row;
         align-items: center;
-        padding: 0 10px 0 12px;
+        padding: 0 12px 0 6px;
       }
       .card.compact .content > * + * { margin-top: 0; margin-left: 8px; }
       .card.compact .chips { flex: 1 1 auto; min-width: 0; margin: 0; }
@@ -1950,7 +1962,10 @@ class MinimalMusicPlayer extends HTMLElement {
       .card.compact .cover { display: none; }
       .card.compact .info { display: none; flex: 1 1 auto; }
       .card.compact.no-chips .info { display: block; }
-      .card.compact .row { flex: 0 0 auto; margin-left: auto; }
+      /* The pick button leads the row, like the icon on other cards. */
+      .card.compact .row { flex: 0 0 auto; order: -1; margin: 0 4px 0 0; padding: 0; }
+      .card.compact .content > .chips,
+      .card.compact .content > .info { margin-left: 0; }
       .card.compact .controls .btn { display: none; }
       .card.compact .controls .btn.btn-browse { display: inline-flex; margin-left: 0; }
       .card.compact .controls .btn.btn-browse.hidden { display: none; }
