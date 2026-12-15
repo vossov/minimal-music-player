@@ -247,6 +247,7 @@ to the stepping services.
 | --- | --- | --- | --- |
 | `browse` | `auto` \| `always` \| `never` | `auto` | The pick-music button. `auto` shows it only while nothing is playing. |
 | `browse_height` | number | `260` | Height of the card while the picker is open. |
+| `browse_shuffle` | boolean | `true` | Turn shuffle on when you pick a playlist, album or artist. Radio and single tracks are left alone. |
 
 When the speaker is idle a small playlist button appears after the controls.
 It opens a search field over the card with your recent playlists and radio

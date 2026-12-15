@@ -8,7 +8,7 @@
  * as a module resource.
  */
 
-const CARD_VERSION = "1.6.1";
+const CARD_VERSION = "1.6.2";
 
 /* ------------------------------------------------------------------ icons */
 
@@ -284,6 +284,8 @@ const DEFAULTS = {
   live_controls: true, // radio: play becomes stop, prev/next/stop hidden
   browse: "auto", // auto (when idle) | always | never
   browse_height: 260,
+  // Turn shuffle on when a playlist, album or artist is picked.
+  browse_shuffle: true,
   favorite_entity: null,
   favorite_action: null,
   tap_action: { action: "more-info" },
@@ -1456,7 +1458,21 @@ class MinimalMusicPlayer extends HTMLElement {
     this._closeBrowse();
     // callService rejects when Music Assistant refuses (unknown item,
     // speaker unavailable, ...). Say so instead of silently doing nothing.
+    // Shuffle is set before the list is loaded, so Music Assistant
+    // shuffles it as it fills the queue and the first track is random too.
+    // Radio and single tracks have nothing to shuffle.
+    const shuffle =
+      this._config.browse_shuffle !== false &&
+      ["playlist", "album", "artist"].indexOf(item.media_type) !== -1;
     Promise.resolve()
+      .then(() =>
+        shuffle
+          ? this._hass.callService("media_player", "shuffle_set", {
+              entity_id: entityId,
+              shuffle: true,
+            }).catch(() => null) // a speaker without shuffle still plays
+          : null,
+      )
       .then(() =>
         this._hass.callService("music_assistant", "play_media", {
           entity_id: entityId,
@@ -2201,6 +2217,7 @@ const EDITOR_SCHEMA = [
         name: "browse_height",
         selector: { number: { min: 160, max: 600, mode: "box" } },
       },
+      { name: "browse_shuffle", selector: { boolean: {} } },
       {
         name: "artwork",
         selector: {
@@ -2257,6 +2274,7 @@ const EDITOR_LABELS = {
   stop_behavior: "Stop button",
   browse: "Pick music button",
   browse_height: "Picker height (px)",
+  browse_shuffle: "Shuffle picked lists",
   artwork: "Artwork behind the card",
   artwork_position: "Artwork position",
   accent: "Accent colour",
