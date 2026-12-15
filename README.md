@@ -247,6 +247,7 @@ to the stepping services.
 | --- | --- | --- | --- |
 | `browse` | `auto` \| `always` \| `never` | `auto` | The pick-music button. `auto` shows it only while nothing is playing. |
 | `browse_height` | number | `260` | Height of the card while the picker is open. |
+| `browse_shuffle` | string | `shuffle` | What picking a playlist, album or artist does: `shuffle` turns shuffle on, `smart` also lets Music Assistant add similar tracks (its radio mode), `off` turns shuffle off, `keep` leaves it alone. Radio and single tracks are never touched. |
 
 When the speaker is idle a small playlist button appears after the controls.
 It opens a search field over the card with your recent playlists and radio

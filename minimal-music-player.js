@@ -8,7 +8,7 @@
  * as a module resource.
  */
 
-const CARD_VERSION = "1.6.1";
+const CARD_VERSION = "1.6.2";
 
 /* ------------------------------------------------------------------ icons */
 
@@ -284,6 +284,10 @@ const DEFAULTS = {
   live_controls: true, // radio: play becomes stop, prev/next/stop hidden
   browse: "auto", // auto (when idle) | always | never
   browse_height: 260,
+  // What picking a playlist, album or artist does to shuffle:
+  // "shuffle" turns it on, "smart" also lets Music Assistant add similar
+  // tracks (its radio mode), "off" turns it off, "keep" leaves it alone.
+  browse_shuffle: "shuffle",
   favorite_entity: null,
   favorite_action: null,
   tap_action: { action: "more-info" },
@@ -1452,14 +1456,53 @@ class MinimalMusicPlayer extends HTMLElement {
   _playItem(item) {
     const entityId = this._activeEntity();
     this._selected = entityId;
-    this._call("music_assistant", "play_media", {
+    saveRecent(item);
+    this._closeBrowse();
+    // callService rejects when Music Assistant refuses (unknown item,
+    // speaker unavailable, ...). Say so instead of silently doing nothing.
+    // Shuffle is set before the list is loaded, so Music Assistant
+    // shuffles it as it fills the queue and the first track is random too.
+    // Radio and single tracks have nothing to shuffle.
+    const isList = ["playlist", "album", "artist"].indexOf(item.media_type) !== -1;
+    let mode = this._config.browse_shuffle;
+    if (mode === true) mode = "shuffle";
+    if (mode === false) mode = "keep";
+    const shuffle = !isList || mode === "keep" ? null : mode !== "off";
+    const data = {
       entity_id: entityId,
       media_id: item.uri,
       media_type: item.media_type,
       enqueue: "replace",
-    });
-    saveRecent(item);
-    this._closeBrowse();
+    };
+    // Radio mode: Music Assistant keeps the queue going with similar tracks.
+    if (isList && mode === "smart") data.radio_mode = true;
+    Promise.resolve()
+      .then(() =>
+        shuffle !== null
+          ? this._hass.callService("media_player", "shuffle_set", {
+              entity_id: entityId,
+              shuffle,
+            }).catch(() => null) // a speaker without shuffle still plays
+          : null,
+      )
+      .then(() =>
+        this._hass.callService("music_assistant", "play_media", data).catch((err) => {
+          // Radio mode needs recommendations from the provider, which not
+          // every provider (or Spotify app) gets. Play the list as is then.
+          if (!data.radio_mode) throw err;
+          console.warn("minimal-music-player: radio mode refused, playing without", err);
+          const plain = Object.assign({}, data);
+          delete plain.radio_mode;
+          return this._hass.callService("music_assistant", "play_media", plain);
+        }),
+      )
+      .catch((err) => {
+        const reason = (err && (err.message || err.code)) || String(err);
+        console.warn("minimal-music-player: play_media failed", entityId, item, err);
+        fireEvent(this, "hass-notification", {
+          message: "Could not play " + (item.name || item.uri) + ": " + reason,
+        });
+      });
   }
 
   /* --------------------------------------------------------------- ticker */
@@ -1939,7 +1982,7 @@ class MinimalMusicPlayer extends HTMLElement {
       .card.compact .content {
         flex-direction: row;
         align-items: center;
-        padding: 0 10px 0 12px;
+        padding: 0 12px 0 6px;
       }
       .card.compact .content > * + * { margin-top: 0; margin-left: 8px; }
       .card.compact .chips { flex: 1 1 auto; min-width: 0; margin: 0; }
@@ -1950,9 +1993,24 @@ class MinimalMusicPlayer extends HTMLElement {
       .card.compact .cover { display: none; }
       .card.compact .info { display: none; flex: 1 1 auto; }
       .card.compact.no-chips .info { display: block; }
-      .card.compact .row { flex: 0 0 auto; margin-left: auto; }
+      /* The pick button leads the row, like the icon on other cards. */
+      .card.compact .row { flex: 0 0 auto; order: -1; margin: 0 4px 0 0; padding: 0; }
+      .card.compact .content > .chips,
+      .card.compact .content > .info { margin-left: 0; }
       .card.compact .controls .btn { display: none; }
-      .card.compact .controls .btn.btn-browse { display: inline-flex; margin-left: 0; }
+      /* An icon container like the ones on other cards: a round tile. */
+      .card.compact .controls .btn.btn-browse {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 36px;
+        height: 36px;
+        margin: 0;
+        padding: 0;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.12);
+      }
+      .card.compact .controls .btn.btn-browse svg { width: 20px; height: 20px; }
       .card.compact .controls .btn.btn-browse.hidden { display: none; }
 
       /* Only the Bubble style paints this. */
@@ -1999,6 +2057,11 @@ class MinimalMusicPlayer extends HTMLElement {
       .card.bubble .times { text-shadow: none; }
       .card.bubble .btn svg { filter: none; }
       .card.bubble .btn.on { color: var(--mmp-bubble-accent); }
+      .card.bubble.compact .controls .btn.btn-browse {
+        border-radius: var(--bubble-icon-border-radius, 50%);
+        background: var(--bubble-icon-background-color, var(--mmp-bubble-sub));
+        color: var(--primary-text-color, #fff);
+      }
       .card.bubble .cover {
         border-radius: var(--bubble-media-player-icon-border-radius, var(--bubble-icon-border-radius, var(--mmp-cover-radius)));
         box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
@@ -2187,6 +2250,20 @@ const EDITOR_SCHEMA = [
         selector: { number: { min: 160, max: 600, mode: "box" } },
       },
       {
+        name: "browse_shuffle",
+        selector: {
+          select: {
+            mode: "dropdown",
+            options: [
+              { value: "shuffle", label: "Shuffle" },
+              { value: "smart", label: "Smart shuffle (adds similar tracks)" },
+              { value: "off", label: "No shuffle" },
+              { value: "keep", label: "Leave as it is" },
+            ],
+          },
+        },
+      },
+      {
         name: "artwork",
         selector: {
           select: {
@@ -2242,6 +2319,7 @@ const EDITOR_LABELS = {
   stop_behavior: "Stop button",
   browse: "Pick music button",
   browse_height: "Picker height (px)",
+  browse_shuffle: "Shuffle when picking a list",
   artwork: "Artwork behind the card",
   artwork_position: "Artwork position",
   accent: "Accent colour",
